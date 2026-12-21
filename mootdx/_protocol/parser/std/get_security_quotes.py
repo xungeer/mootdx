@@ -148,7 +148,8 @@ class GetSecurityQuotesCmd(BaseParser):
     @staticmethod
     def _format_time(time_stamp):
         """将 reversed_bytes0 转为服务端时间，详见 https://github.com/rainx/pytdx/issues/187。"""
-        if not int(time_stamp):
+        # 占位证券可能只返回几位数字，保留原值，避免拼出虚假的行情时间。
+        if not int(time_stamp) or (len(time_stamp) < 7 and time_stamp.isascii() and time_stamp.isdigit()):
             return time_stamp
 
         time = time_stamp[:8][:-6] + ":"

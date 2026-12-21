@@ -1,18 +1,23 @@
-# 升级到 v0.14.1
+# 升级到 v0.14.2
 
-从 v0.14.0 升级时，重点核对行情量额、分笔价格和扩展市场的缺失值。握手、超时、重试、心跳和分页等待保持不变。
+从 v0.14.1 升级时，请检查快照时间和扩展行情缺失值的处理。握手、超时、重试、心跳和分页等待保持不变。
 
 ## 安装
 
-在独立环境中安装 [GitHub Release](https://github.com/xungeer/mootdx/releases/tag/v0.14.1) 的 wheel。
+在独立环境中安装 [GitHub Release](https://github.com/xungeer/mootdx/releases/tag/v0.14.2) 的 wheel。
 
 ```shell
-python -m pip install --upgrade "https://github.com/xungeer/mootdx/releases/download/v0.14.1/mootdx-0.14.1-py3-none-any.whl"
+python -m pip install --upgrade "https://github.com/xungeer/mootdx/releases/download/v0.14.2/mootdx-0.14.2-py3-none-any.whl"
 python -m pip check
 python -m mootdx --version
 ```
 
-确认显示 `v0.14.1`。从 v0.12 或更早版本升级时，请同时阅读 [v0.13 的协议迁移说明](upgrade-0.13.md)。完整安装要求见[安装与开发](setup.md)。
+确认显示 `v0.14.2`。从 v0.12 或更早版本升级时，请同时阅读 [v0.13 的协议迁移说明](upgrade-0.13.md)。完整安装要求见[安装与开发](setup.md)。
+
+## 从 v0.14.1 升级
+
+- [标准行情](api/quote1.md)的 `servertime` 可能是 `"100"` 等不足 7 位的数字字符串。请将其视为时间缺失，同批次其他证券的时间仍按原格式返回。
+- [扩展行情](api/quote2.md)的 `bars()` 和 `quote()` 保留全缺失的成交额或持仓列，原先的 `object` 列改为 `float64`，值为 `NaN`。在 DataFrame 中请用 `isna()` 判断缺失，底层协议行仍用 `None`。市场 47 的 K 线缺少成交额，快照仍有独立的成交额字段。
 
 ## 从 v0.14.0 升级
 
@@ -53,4 +58,4 @@ v0.14.0 新增本地复权、快照派生指标和财务摘要选列。除上述
 
 ## 如何验证迁移
 
-保留一份原始行情与财务记录，在相同输入上比较旧版和 v0.14.1。先核对证券、交易日、行数、成交量和成交额，再核对价格口径、缓存方向和财务单位。盘中重复查询会得到不同的最新价格，回归比较宜用已收盘数据或相同报文。详见[离线性能验证](performance.md)。
+保留一份原始行情与财务记录，在相同输入上比较旧版和 v0.14.2。先核对证券、交易日、行数、成交量和成交额，再核对价格口径、缓存方向和财务单位。盘中重复查询会得到不同的最新价格，回归比较宜用已收盘数据或相同报文。详见[离线性能验证](performance.md)。
