@@ -22,26 +22,20 @@ CONF = get_config_path('config.json')
 
 
 def setup():
-    """
-    将 yaml 里的配置文件导入到 config.py 中
-
-    :return: bool，true 表示数据导入成功。
-    """
-    global settings
+    """加载 JSON 配置。文件缺失或 JSON 损坏时，选服生成后重读。"""
 
     def load_config():
-        options = json.load(open(CONF, 'r', encoding='utf-8'))
-        settings.update(options)
+        with open(CONF, encoding='utf-8') as stream:
+            settings.update(json.load(stream))
 
     try:
         load_config()
     except (json.JSONDecodeError, FileNotFoundError):
         logger.warning(f'未找到配置文件 {CONF}, 正在生成配置文件.')
         bestip(console=False, limit=5, sync=False)
-    finally:
         load_config()
 
-    return True if settings else False
+    return bool(settings)
 
 
 def has(key, value):

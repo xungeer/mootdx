@@ -1,3 +1,4 @@
+"""通达信财务文件同步工具。在线下载使用可选的 requests，本地校验和复制无需安装它。"""
 import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
@@ -6,8 +7,8 @@ from hashlib import md5
 from itertools import repeat
 from mmap import ACCESS_READ
 from mmap import mmap
+from pathlib import Path
 
-import requests
 from tqdm import tqdm
 
 
@@ -29,6 +30,8 @@ class DownloadTDXCaiWu(object):
 
     @staticmethod
     def download_file(url, save_dir, save_file_name):
+        import requests
+
         response = requests.get(url)
 
         if len(save_file_name) < 5:
@@ -40,12 +43,10 @@ class DownloadTDXCaiWu(object):
 
         file_loc = f'{save_dir}/{save_file_name}'
 
-        if not os.path.exists(save_dir):
-            os.mkdir(save_dir)
+        Path(save_dir).mkdir(exist_ok=True)
 
         with open(file_loc, mode='wb') as file:
             file.write(response.content)
-            # print(f"已下载文件: {file_loc}")
 
     def download_cw_hashlist(self):
         urls = [
@@ -57,79 +58,52 @@ class DownloadTDXCaiWu(object):
             'gpszsh.txt',
         ]
 
-        for data in self.workerPool.map(self.download_file, urls, repeat(self.tmp_cw_dir), files):
+        for _ in self.workerPool.map(self.download_file, urls, repeat(self.tmp_cw_dir), files):
             pass
 
     def download_cw_items(self, file_name_list):
         if len(file_name_list) == 0:
             return
 
-        gpcw_urls = [self.one_gpcw_url.format(file_name=file_name) for file_name in file_name_list if 'gpcw' in file_name]
-        gpsz_urls = [self.one_gpsz_url.format(file_name=file_name) for file_name in file_name_list if 'gpcw' not in file_name]
+        gpcw_urls, gpsz_urls = [], []
+        for name in file_name_list:
+            if 'gpcw' in name:
+                gpcw_urls.append(self.one_gpcw_url.format(file_name=name))
+            else:
+                gpsz_urls.append(self.one_gpsz_url.format(file_name=name))
 
-        # display(gpcw_urls)
-        # display(gpsz_urls[0:5])
-
-        gpcw_tasks = list(tqdm(
-            self.workerPool.map(self.download_file, gpcw_urls, repeat(self.tmp_cw_dir), repeat('')),
-            total=(len(gpcw_urls)),
-            desc='下载财务数据包',
-            unit=' 文件',
-        ))
-        print(f" {datetime.now().strftime('%X')} - 财务数据包[{len(gpcw_urls)}]条 下载完成! **")
-
-        gpsz_tasks = list(tqdm(
-            self.workerPool.map(self.download_file, gpsz_urls, repeat(self.tmp_cw_dir), repeat('')),
-            total=(len(gpsz_urls)),
-            desc='下载股票数据包',
-            unit=' 文件',
-        ))
-        print(f" {datetime.now().strftime('%X')} - 股票数据包[{len(gpsz_urls)}]条 下载完成! **")
+        for label, urls in (('财务数据包', gpcw_urls), ('股票数据包', gpsz_urls)):
+            tasks = self.workerPool.map(self.download_file, urls, repeat(self.tmp_cw_dir), repeat(''))
+            for _ in tqdm(tasks, total=len(urls), desc=f'下载{label}', unit=' 文件'):
+                pass
+            print(f" {datetime.now().strftime('%X')} - {label}[{len(urls)}]条 下载完成! **")
 
     @staticmethod
     def checksum(hash_expected, check_file_name, check_file_dir, is_eq):
         file_location = f'{check_file_dir}/{check_file_name}'
 
-        if not os.path.exists(file_location):
-            if is_eq == False:
-                return check_file_name
-            else:
-                return None
+        matches = False
+        if os.path.exists(file_location):
+            with open(file_location, 'rb') as file, mmap(file.fileno(), 0, access=ACCESS_READ) as data:
+                matches = md5(data).hexdigest() == hash_expected
+        return check_file_name if matches == is_eq else None
 
-        with open(file_location) as file, mmap(file.fileno(), 0, access=ACCESS_READ) as file:
-            file_md5 = (md5(file).hexdigest())
-            if is_eq == False and file_md5 != hash_expected:
-                return check_file_name
-            elif is_eq == True and file_md5 == hash_expected:
-                return check_file_name
-            else:
-                return None
-
-    # file_name_scope
-    def check_hashlist(self, hash_file_name, check_file_dir, is_eq, file_name_scope=[]):
+    def check_hashlist(self, hash_file_name, check_file_dir, is_eq, file_name_scope=()):
+        scope = set(file_name_scope) if isinstance(file_name_scope, (tuple, list)) else file_name_scope
+        all_files = len(scope) == 0
         file_hashmap = {}
 
         with open(f'{self.tmp_cw_dir}/{hash_file_name}', mode='r') as f:
-            lines = f.readlines()
-            count = 0
-
-            # Strips the newline character
-            for line in lines:
-                count += 1
-                line_contents = line.strip().split(',')
-                file_name = line_contents[0]
-                file_hash = line_contents[1]
-
-                if len(file_name_scope) == 0 or (len(file_name_scope) > 0 and file_name in file_name_scope):
+            for line in f:
+                fields = line.strip().split(',', 2)
+                file_name, file_hash = fields[0], fields[1]
+                if all_files or file_name in scope:
                     file_hashmap[file_name] = file_hash
 
-        to_update_cw_files = []
-
-        for file_name in self.workerPool.map(self.checksum, list(file_hashmap.values()), list(file_hashmap.keys()), repeat(check_file_dir), repeat(is_eq)):
-            if file_name is not None and len(file_name) > 0:
-                to_update_cw_files.append(file_name)
-
-        return to_update_cw_files
+        results = self.workerPool.map(
+            self.checksum, file_hashmap.values(), file_hashmap, repeat(check_file_dir), repeat(is_eq)
+        )
+        return [name for name in results if name]
 
     def download_due_cw(self, ):
         to_update_gpcw = self.check_hashlist('gpcw.txt', self.tdx_cw_dir, False)

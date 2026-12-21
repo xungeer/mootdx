@@ -1,31 +1,27 @@
+"""下载全部历史财务文件到 tmp/，并将目录内各 CSV 追加到 all.csv。请在空目录运行。"""
 import logging
-import os
-from glob import glob
+from pathlib import Path
+from shutil import copyfileobj
 
-import pandas as pd
+if __name__ == '__main__':
+    from mootdx.affair import Affair
 
-from mootdx.affair import Affair
+    logging.basicConfig(level=logging.INFO)
+    directory = Path('tmp')
+    Affair.fetch(downdir=str(directory))
 
-logging.basicConfig(level=logging.INFO)
+    for archive in directory.glob('*.zip'):
+        target = archive.with_suffix('.csv')
+        if target.exists():
+            logging.warning('文件已存在 %s', target)
+            continue
 
-logger = logging.getLogger()
+        data = Affair.parse(downdir=str(directory), filename=archive.name)
+        if data is not None:
+            data.to_csv(target)
+            logging.info('文件已导出 %s', target)
 
-Affair.fetch(downdir="tmp")  # 下载全部
-
-for x in glob("tmp/*.zip"):
-    dist = os.path.basename(x).replace(".zip", ".csv")
-    file = os.path.basename(x)
-
-    if os.path.exists("tmp/{}".format(dist)):
-        logger.warning("文件已存在: {}".format(dist))
-        continue
-
-    data = Affair.parse(downdir="tmp", filename=file)
-
-    if data is not None:
-        data.to_csv("tmp/{}".format(dist))
-        logger.info("文件已导出: {}".format(dist))
-
-for input_file in glob("tmp/*.csv"):
-    df = pd.read_csv(input_file, header=None)
-    df.to_csv("all.csv", mode="a", index=False, header=False)
+    for source in directory.glob('*.csv'):
+        # 保留每份表的原始表头和证券代码，分块追加，避免整表读回内存。
+        with source.open('rb') as src, open('all.csv', 'ab') as dest:
+            copyfileobj(src, dest)

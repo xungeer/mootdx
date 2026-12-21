@@ -69,6 +69,53 @@ class TestGetFinanceInfoBatch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected=145, actual=146"):
             parser.parseResponse(payload + b"x")
 
+    def test_finance_units_match_reported_amounts_and_share_counts(self):
+        # 0x0010 贵州茅台 2026 年三季报样本，财报对照与各字段含义见 docs/api/fields.md。
+        wire = struct.pack(
+            "<HB6sfHHII30f", 1, 1, b"600519", 125008.15625, 29, 37, 20261031, 20010827,
+            125008.15625, 1215, 64626744, 128453712, 0, 0, 51.53,
+            318304896, 269646848, 21819360, 8522163, 278364, 37520508, 9216876,
+            1577, 271204736, 130970736, 13645719, 364538.28125, 88979848,
+            230.9, 84058976, 69567976, 61390820, 89017664, 66717144,
+            64467424, 219633760, 216.95, 9,
+        )
+        row = GetFinanceInfo(client=None).parseResponse(wire)
+        self.assertEqual(GetFinanceInfoBatch(client=None).parseResponse(wire), [row])
+        self.assertEqual(row["market"], 1)
+        self.assertEqual(row["code"], "600519")
+        self.assertEqual(row["updated_date"], 20261031)
+        self.assertEqual(row["gudongrenshu"], 278364)
+        self.assertEqual(row["guojiagu"], 12150000)
+        self.assertAlmostEqual(row["zhigonggu"], 51.53, places=4)
+        self.assertAlmostEqual(row["meigujingzichan"], 216.95, places=4)
+        self.assertAlmostEqual(row["zongguben"], 1_250_081_601, delta=100)
+        self.assertAlmostEqual(row["zongzichan"], 318_304_891_882.72, delta=10_000)
+        self.assertAlmostEqual(row["jinglirun"], 64_467_425_981.95, delta=4_000)
+        self.assertAlmostEqual(row["faqirenfarengu"], 64_626_746_712.18, delta=4_000)
+        self.assertAlmostEqual(row["farengu"], 128_453_707_655.86, delta=8_000)
+        self.assertAlmostEqual(row["changqifuzhai"], 9_216_876_481.22, delta=1_000)
+        self.assertAlmostEqual(row["zhuyinglirun"], 13_645_718_932.90, delta=1_000)
+        self.assertAlmostEqual(row["jingyingxianjinliu"], 84_058_979_832.29, delta=8_000)
+
+    def test_signed_finance_values_and_unchanged_nonmonetary_fields(self):
+        payload = bytearray(struct.pack("<H", 1) + _finance_record(2, "920047"))
+        floats = struct.calcsize("<HB6sfHHII")
+        struct.pack_into("<f", payload, floats + 6 * 4, -0.17)
+        struct.pack_into("<f", payload, floats + 26 * 4, -45906.69921875)
+        row = GetFinanceInfo(client=None).parseResponse(payload)
+        self.assertAlmostEqual(row["jinglirun"], -45_906_719.28, delta=100)
+        self.assertAlmostEqual(row["zhigonggu"], -0.17, places=4)
+        self.assertEqual(row["bgu"], 50_000)
+        self.assertEqual(row["hgu"], 60_000)
+
+    def test_rejects_invalid_finance_record_identity(self):
+        parser = GetFinanceInfoBatch(client=None)
+        payload = struct.pack("<H", 1) + _finance_record(1, "600000")
+        with self.assertRaisesRegex(ValueError, "market"):
+            parser.parseResponse(payload[:2] + b"\x03" + payload[3:])
+        with self.assertRaisesRegex(ValueError, "code"):
+            parser.parseResponse(payload[:3] + b"\xff" + payload[4:])
+
     def test_rejects_empty_oversized_and_invalid_batch_parameters(self):
         parser = GetFinanceInfoBatch(client=None)
         invalid_parameters = [

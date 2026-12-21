@@ -1,5 +1,4 @@
 import asyncio
-import functools
 import json
 import socket
 import time
@@ -73,8 +72,10 @@ def connect2(proxy, index='HQ'):
     if index == 'GP':
         return connect(proxy)
 
-    api = (TdxHq_API(), TdxExHq_API())[index != 'HQ']
-    fun = ('get_security_count', 'get_instrument_count')[index != 'HQ']
+    if index == 'HQ':
+        api, fun = TdxHq_API(), 'get_security_count'
+    else:
+        api, fun = TdxExHq_API(), 'get_instrument_count'
 
     proxy['time'] = None
 
@@ -103,7 +104,7 @@ async def verify(proxy: dict, index):
     :param proxy: 代理IP信息
     :return:
     """
-    return await asyncio.get_event_loop().run_in_executor(None, functools.partial(connect2, proxy=proxy, index=index))
+    return await asyncio.get_event_loop().run_in_executor(None, partial(connect2, proxy=proxy, index=index))
 
 
 def server(index=None, limit=5, console=False, sync=True):
@@ -186,7 +187,8 @@ def bestip(console=False, limit=5, sync=False) -> None:
             logger.error('请手动运行`python -m mootdx bestip`')
             break
 
-    json.dump(default, open(config_, 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
+    with open(config_, 'w', encoding='utf-8') as stream:
+        json.dump(default, stream, indent=2, ensure_ascii=False)
 
 
 if __name__ == '__main__':

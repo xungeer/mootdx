@@ -8,8 +8,6 @@ import socket
 import threading
 import time
 
-import pandas as pd
-
 from mootdx._protocol.exceptions import TdxHandshakeError
 from mootdx._protocol.exceptions import TdxProtocolError
 from mootdx._protocol.exceptions import TdxConnectionError
@@ -373,6 +371,7 @@ class BaseSocketClient:
         :param v:
         :return:
         """
+        import pandas as pd
 
         v = v or ""
 

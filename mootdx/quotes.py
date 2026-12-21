@@ -5,7 +5,6 @@ from datetime import datetime
 from datetime import timezone
 from zoneinfo import ZoneInfo
 
-import pandas
 import pandas as pd
 from mootdx._protocol.exceptions import ValidationException
 from mootdx._protocol.exhq import TdxExHq_API
@@ -32,6 +31,7 @@ from mootdx.exceptions import MootdxDataException
 from mootdx.exceptions import MootdxValidationException
 from mootdx.logger import logger
 from mootdx.server import check_server
+from mootdx.utils import _client_adjustment
 from mootdx.utils import get_frequency
 from mootdx.utils import get_stock_market
 from mootdx.utils import get_stock_markets
@@ -114,6 +114,35 @@ def _raise_failed_response(operation, symbol, start=None, count=None):
         f'{operation} 请求失败: symbol={symbol}, start={start}, count={count}; '
         '未返回协议结果，已拒绝空数据或部分数据'
     )
+
+
+def _bar_pages(fetch, start, offset, page_size, *, operation=None, symbol=None, seconds=False):
+    """分页从近到远，页内从旧到新。仅股票和服务端复权遇到 None 时拒绝部分结果。"""
+    pages = []
+    remaining = offset
+    while True:
+        count = min(remaining, page_size)
+        page = fetch(start, count)
+        if page is None and operation:
+            name = operation if offset <= page_size else operation + '分页'
+            _raise_failed_response(name, symbol, start, count)
+        if offset <= page_size:
+            return page
+        if not page:
+            break
+        pages.append(page)
+        fetched = len(page)
+        remaining -= fetched
+        if fetched < count or remaining <= 0:
+            break
+        # 13/N 秒线从零偏移翻到第二页时，服务端会重复上一页最旧的一条。
+        start += fetched + (1 if seconds and start == 0 else 0)
+        time.sleep(0.3)
+
+    rows = []
+    while pages:
+        rows.extend(pages.pop())
+    return rows
 
 
 class Quotes(object):
@@ -279,9 +308,11 @@ class StdQuotes(BaseQuotes):
     def traffic(self):
         return self.client.get_traffic_stats()
 
-    def quotes(self, symbol=None, **kwargs):
+    def quotes(self, symbol=None, *, include_metrics=False, **kwargs):
         """
         获取实时日行情数据
+
+        :param include_metrics: 按同一快照计算涨跌额、涨跌幅（%）及买卖五档挂单量合计
 
         :param symbol: 股票代码
         :return: pd.dataFrame or None
@@ -302,11 +333,18 @@ class StdQuotes(BaseQuotes):
         if result is None:
             _raise_failed_response('实时行情', symbol)
 
-        return to_data(result, symbol=symbol, client=self, **kwargs)
+        data = to_data(result, symbol=symbol, client=self, **kwargs)
+        if include_metrics and not data.empty:
+            data['change'] = data['price'] - data['last_close']
+            data['change_pct'] = data['change'] * 100 / data['last_close'].where(data['last_close'] != 0)
+            for side in ('bid', 'ask'):
+                levels = [f'{side}_vol{i}' for i in range(1, 6)]
+                data[f'{side}_total_vol'] = data[levels].sum(axis=1, min_count=5)
+        return data
 
     def bars(self, symbol='000001', frequency=9, start=0, offset=800, **kwargs):
         """
-        获取实时日K线数据
+        获取 K 线。客户端复权仅调整价格，保留原始成交量、成交额和时间索引。
 
         :param symbol: 股票代码
         :param frequency: 数据频次
@@ -317,63 +355,12 @@ class StdQuotes(BaseQuotes):
         frequency = get_frequency(frequency)
         market = get_stock_market(symbol)
 
-        # 服务器单次请求最大返回约800条数据，超过则需要分页请求
-        BATCH_SIZE = 800
-        
-        if offset <= BATCH_SIZE:
-            result = self.client.get_security_bars(int(frequency), int(market), str(symbol), int(start), int(offset))
-            if result is None:
-                _raise_failed_response('K线', symbol, start, offset)
-            data = to_data(result, symbol=symbol, client=self, **kwargs)
-            return _attach_market_metadata(
-                data,
-                market=market,
-                symbol=symbol,
-                server=self.server,
-                category=frequency,
-                period_param=1,
-                start=start,
-                offset=offset,
-                adjust_mode=kwargs.get('adjust', 'none') or 'none',
-                adjustment_basis='client_legacy' if kwargs.get('adjust') else 'raw',
-                fact_table_eligible=frequency != 4 and not bool(kwargs.get('adjust')),
-            )
-        
-        # 分页请求以突破800条限制
-        all_data = []
-        remaining = offset
-        current_start = start
-        
-        while remaining > 0:
-            batch_count = min(remaining, BATCH_SIZE)
-            result = self.client.get_security_bars(
-                int(frequency),
-                int(market),
-                str(symbol),
-                int(current_start),
-                int(batch_count),
-            )
+        def fetch(position, count):
+            return self.client.get_security_bars(int(frequency), int(market), str(symbol), int(position), int(count))
 
-            if result is None:
-                _raise_failed_response('K线分页', symbol, current_start, batch_count)
-
-            if not result:
-                break
-                
-            all_data = result + all_data
-            fetched = len(result)
-            
-            if fetched < batch_count:
-                break
-                
-            remaining -= fetched
-            current_start += fetched
-            
-            # 添加请求间隔，避免触发服务器限流
-            if remaining > 0:
-                time.sleep(0.3)
-        
-        data = to_data(all_data, symbol=symbol, client=self, **kwargs)
+        adjustment = _client_adjustment(kwargs.get('adjust'))
+        rows = _bar_pages(fetch, start, offset, 800, operation='K线', symbol=symbol)
+        data = to_data(rows, symbol=symbol, client=self, **kwargs)
         return _attach_market_metadata(
             data,
             market=market,
@@ -383,9 +370,9 @@ class StdQuotes(BaseQuotes):
             period_param=1,
             start=start,
             offset=offset,
-            adjust_mode=kwargs.get('adjust', 'none') or 'none',
-            adjustment_basis='client_legacy' if kwargs.get('adjust') else 'raw',
-            fact_table_eligible=frequency != 4 and not bool(kwargs.get('adjust')),
+            adjust_mode=kwargs['adjust'] if adjustment else 'none',
+            adjustment_basis='client_legacy' if adjustment else 'raw',
+            fact_table_eligible=frequency != 4 and not adjustment,
         )
 
     def adjusted_bars(
@@ -446,73 +433,16 @@ class StdQuotes(BaseQuotes):
             if not api.connect(ip, int(port), time_out=self.timeout):
                 _raise_failed_response('服务端复权连接', symbol, start, offset)
 
-            if offset <= batch_size:
-                result = api.get_server_adjusted_bars(
-                    category,
-                    int(market),
-                    str(symbol),
-                    int(start),
-                    int(offset),
-                    adjust_mode,
-                    anchor_date_raw,
-                    period_param,
-                )
-                if result is None:
-                    _raise_failed_response('服务端复权K线', symbol, start, offset)
-                data = to_data(result, symbol=symbol, client=self, **kwargs)
-                return _attach_market_metadata(
-                    data,
-                    market=market,
-                    symbol=symbol,
-                    server=self.server,
-                    category=category,
-                    period_param=period_param,
-                    start=start,
-                    offset=offset,
-                    adjust_mode=ADJUST_MODE_NAMES[adjust_mode],
-                    anchor_date=anchor_date_raw,
-                    adjustment_basis='raw' if adjust_mode == 0 else 'server_latest',
-                    fact_table_eligible=adjust_mode == 0 and category != 4,
+            def fetch(position, count):
+                return api.get_server_adjusted_bars(
+                    category, int(market), str(symbol), int(position), int(count),
+                    adjust_mode, anchor_date_raw, period_param,
                 )
 
-            all_data = []
-            remaining = offset
-            current_start = start
-
-            while remaining > 0:
-                batch_count = min(remaining, batch_size)
-                result = api.get_server_adjusted_bars(
-                    category,
-                    int(market),
-                    str(symbol),
-                    int(current_start),
-                    int(batch_count),
-                    adjust_mode,
-                    anchor_date_raw,
-                    period_param,
-                )
-
-                if result is None:
-                    _raise_failed_response('服务端复权K线分页', symbol, current_start, batch_count)
-
-                if not result:
-                    break
-
-                all_data = result + all_data
-                fetched = len(result)
-
-                if fetched < batch_count:
-                    break
-
-                remaining -= fetched
-                # 13/N 秒线从 start=0 翻到第二页时会包含上一页最旧记录，
-                # 仅首次需额外跳过一条；后续页恢复普通偏移语义。
-                current_start += fetched + (1 if category == 13 and current_start == 0 else 0)
-
-                if remaining > 0:
-                    time.sleep(0.3)
-
-            data = to_data(all_data, symbol=symbol, client=self, **kwargs)
+            rows = _bar_pages(
+                fetch, start, offset, batch_size, operation='服务端复权K线', symbol=symbol, seconds=category == 13,
+            )
+            data = to_data(rows, symbol=symbol, client=self, **kwargs)
             return _attach_market_metadata(
                 data,
                 market=market,
@@ -572,7 +502,7 @@ class StdQuotes(BaseQuotes):
                     )
                 pages.append(page)
 
-        stocks = pandas.concat(pages, ignore_index=True) if pages else None
+        stocks = pd.concat(pages, ignore_index=True) if pages else None
         if stocks is not None and len(stocks) != counts:
             raise MootdxValidationException(
                 f'股票列表数量不完整: market={market}, expected={counts}, actual={len(stocks)}'
@@ -587,12 +517,10 @@ class StdQuotes(BaseQuotes):
         return stocks
 
     def stock_all(self):
-        stocks = None
-
-        for m in [0, 1, 2]:
-            stocks = pandas.concat([stocks, self.stocks(m)], ignore_index=True)
-
-        return stocks
+        first = self.stocks(MARKET_SZ)
+        if first is None:
+            raise ValueError('All objects passed were None')
+        return pd.concat([first, self.stocks(MARKET_SH), self.stocks(MARKET_BJ)], ignore_index=True)
 
     def index_bars(self, symbol='000001', frequency=9, start=0, offset=800, **kwargs):
         """
@@ -605,41 +533,12 @@ class StdQuotes(BaseQuotes):
         :return:
         """
         frequency = get_frequency(frequency)
-        market = (MARKET_SZ, MARKET_SH, MARKET_BJ)[symbol[:2] in ['00', '88', '99', '89']]
-        
-        # 服务器单次请求最大返回约800条数据，超过则需要分页请求
-        BATCH_SIZE = 800
-        
-        if offset <= BATCH_SIZE:
-            result = self.client.get_index_bars(int(frequency), int(market), str(symbol), int(start), int(offset))
-            return to_data(result, symbol=symbol, client=self, **kwargs)
-        
-        # 分页请求以突破800条限制
-        all_data = []
-        remaining = offset
-        current_start = start
-        
-        while remaining > 0:
-            batch_count = min(remaining, BATCH_SIZE)
-            result = self.client.get_index_bars(int(frequency), int(market), str(symbol), int(current_start), int(batch_count))
-            
-            if not result:
-                break
-                
-            all_data = result + all_data
-            fetched = len(result)
-            
-            if fetched < batch_count:
-                break
-                
-            remaining -= fetched
-            current_start += fetched
-            
-            # 添加请求间隔，避免触发服务器限流
-            if remaining > 0:
-                time.sleep(0.3)
-        
-        return to_data(all_data, symbol=symbol, client=self, **kwargs)
+        market = MARKET_SH if symbol.startswith(('00', '88', '99', '89')) else MARKET_SZ
+
+        def fetch(position, count):
+            return self.client.get_index_bars(int(frequency), int(market), str(symbol), int(position), int(count))
+
+        return to_data(_bar_pages(fetch, start, offset, 800), symbol=symbol, client=self, **kwargs)
 
     def minute(self, symbol=None, **kwargs):
         """
@@ -808,28 +707,54 @@ class StdQuotes(BaseQuotes):
 
         market = get_stock_market(symbol)
         result = self.client.get_xdxr_info(int(market), symbol)
+        if result is None:
+            _raise_failed_response('除权除息', symbol)
 
-        return to_data(result, symbol=symbol, client=self, **kwargs)
+        data = to_data(result, symbol=symbol, client=self, **kwargs)
+        data.attrs['mootdx'] = {'market': market, 'symbol': symbol}
+        return data
 
-    def finance(self, symbol='000001', **kwargs):
+    @staticmethod
+    def _finance_columns(fields):
+        if fields is None:
+            return None
+
+        from mootdx._protocol.parser.std.get_finance_info import FINANCE_FIELDS
+
+        if not isinstance(fields, (list, tuple)) or not fields:
+            raise MootdxValidationException('fields 必须是非空列名列表或元组')
+        for field in fields:
+            if not isinstance(field, str) or field not in FINANCE_FIELDS:
+                raise MootdxValidationException(f'未知财务字段: {field!r}')
+        return tuple(dict.fromkeys(('market', 'code', *fields)))
+
+    def finance(self, symbol='000001', *, fields=None, **kwargs):
         """
         读取财务信息
 
         :param symbol: 股票代码
-        :return:
+        :param fields: 按需返回的财务列名，保留 market 和 code，默认全部
+        :return: pd.DataFrame
         """
 
+        columns = self._finance_columns(fields)
         market = get_stock_market(symbol)
         result = self.client.get_finance_info(market=market, code=symbol)
+        if columns is not None and result:
+            try:
+                result = {key: result[key] for key in columns}
+            except KeyError as exc:
+                raise MootdxValidationException(f'财务信息缺少字段: {exc}') from exc
 
         return to_data(result, symbol=symbol, client=self, **kwargs)
 
-    def finances(self, symbol=None, batch_size=80, **kwargs):
+    def finances(self, symbol=None, batch_size=80, *, fields=None, **kwargs):
         """
         批量读取财务信息
 
         :param symbol: 股票代码列表
         :param batch_size: 每批请求数量，最大 80
+        :param fields: 批次校验后在本地选择的列名，保留 market 和 code，默认全部
         :return: pd.DataFrame
         """
 
@@ -846,6 +771,12 @@ class StdQuotes(BaseQuotes):
             stocks = get_stock_markets(symbol)
         except (AssertionError, TypeError, ValueError) as exc:
             raise MootdxValidationException(f'股票代码列表无效: {exc}') from exc
+
+        columns = self._finance_columns(fields)
+        if columns is not None:
+            from operator import itemgetter
+
+            select = itemgetter(*columns)
 
         records = []
         for start in range(0, len(stocks), batch_size):
@@ -872,8 +803,17 @@ class StdQuotes(BaseQuotes):
                     f'expected={batch}, actual={actual_stocks}'
                 )
 
-            records.extend(result)
+            if columns is None:
+                records.extend(result)
+            else:
+                # 只跨批次保留需要的值，避免先构造完整的宽表。
+                try:
+                    records.extend(map(select, result))
+                except KeyError as exc:
+                    raise MootdxValidationException(f'批量财务信息缺少字段: start={start}, {exc}') from exc
 
+        if columns is not None:
+            records = pd.DataFrame.from_records(records, columns=columns)
         return to_data(records, symbol=symbol, client=self, **kwargs)
 
     def industry_codes(self):
@@ -1007,68 +947,8 @@ class StdQuotes(BaseQuotes):
         return data
 
     def index(self, symbol='000001', frequency=9, start=0, offset=800, **kwargs):
-        """
-        获取指数k线
-
-        K线种类:
-        - 0 5分钟K线
-        - 1 15分钟K线
-        - 2 30分钟K线
-        - 3 1小时K线
-        - 4 日K线
-        - 5 周K线
-        - 6 月K线
-        - 7 1分钟
-        - 8 1分钟K线
-        - 9 日K线
-        - 10 季K线
-        - 11 年K线
-
-        :param symbol:      股票代码
-        :param frequency:   数据频次
-        :param market:      证券市场
-        :param start:       开始位置
-        :param offset:      每次获取条数 (支持超过800条，会自动分页请求)
-        :return: pd.dataFrame or None
-        """
-        frequency = get_frequency(frequency)
-        market = (MARKET_SZ, MARKET_SH, MARKET_BJ)[symbol[:2] in ['00', '88', '99', '89']]
-        
-        # 服务器单次请求最大返回约800条数据，超过则需要分页请求
-        BATCH_SIZE = 800
-        
-        if offset <= BATCH_SIZE:
-            # 单次请求即可满足
-            result = self.client.get_index_bars(int(frequency), int(market), str(symbol), int(start), int(offset))
-            return to_data(result, symbol=symbol, client=self, **kwargs)
-        
-        # 分页请求以突破800条限制
-        all_data = []
-        remaining = offset
-        current_start = start
-        
-        while remaining > 0:
-            batch_count = min(remaining, BATCH_SIZE)
-            result = self.client.get_index_bars(int(frequency), int(market), str(symbol), int(current_start), int(batch_count))
-            
-            if not result:
-                break
-                
-            all_data = result + all_data
-            fetched = len(result)
-            
-            # 如果返回数据少于请求数量，说明已到数据末尾
-            if fetched < batch_count:
-                break
-                
-            remaining -= fetched
-            current_start += fetched
-            
-            # 添加请求间隔，避免触发服务器限流
-            if remaining > 0:
-                time.sleep(0.3)
-        
-        return to_data(all_data, symbol=symbol, client=self, **kwargs)
+        """获取指数 K 线，参数与 index_bars 相同。"""
+        return self.index_bars(symbol, frequency, start, offset, **kwargs)
 
     def block(self, tofile='block.dat', **kwargs):
         """
@@ -1080,6 +960,16 @@ class StdQuotes(BaseQuotes):
 
         result = self.client.get_and_parse_block_info(tofile)
         return to_data(result, **kwargs)
+
+
+def _retry_extended(method):
+    """沿用扩展行情的整次调用重试策略，每个方法有独立的重试器。"""
+    return retry(
+        wait=wait_random(min=1, max=10),
+        stop=stop_after_attempt(3),
+        retry_error_callback=return_last_value,
+        retry=(retry_if_exception_type() | retry_if_result(check_empty)),
+    )(method)
 
 
 class ExtQuotes(BaseQuotes):
@@ -1150,12 +1040,7 @@ class ExtQuotes(BaseQuotes):
 
         return int(market), symbol
 
-    @retry(
-        wait=wait_random(min=1, max=10),
-        stop=stop_after_attempt(3),
-        retry_error_callback=return_last_value,
-        retry=(retry_if_exception_type() | retry_if_result(check_empty)),
-    )
+    @_retry_extended
     def markets(self, **kwargs):
         """
         获取实时市场列表
@@ -1166,12 +1051,7 @@ class ExtQuotes(BaseQuotes):
         result = self.client.get_markets()
         return to_data(result, **kwargs)
 
-    @retry(
-        wait=wait_random(min=1, max=10),
-        stop=stop_after_attempt(3),
-        retry_error_callback=return_last_value,
-        retry=(retry_if_exception_type() | retry_if_result(check_empty)),
-    )
+    @_retry_extended
     def instrument(self, start=0, offset=800, **kwargs):
         """
         查询代码列表
@@ -1184,12 +1064,7 @@ class ExtQuotes(BaseQuotes):
         result = self.client.get_instrument_info(start=start, count=offset)
         return to_data(result, **kwargs)
 
-    @retry(
-        wait=wait_random(min=1, max=10),
-        stop=stop_after_attempt(3),
-        retry_error_callback=return_last_value,
-        retry=(retry_if_exception_type() | retry_if_result(check_empty)),
-    )
+    @_retry_extended
     def instrument_count(self):
         """
         市场商品数量
@@ -1201,12 +1076,7 @@ class ExtQuotes(BaseQuotes):
 
         return result
 
-    @retry(
-        wait=wait_random(min=1, max=10),
-        stop=stop_after_attempt(3),
-        retry_error_callback=return_last_value,
-        retry=(retry_if_exception_type() | retry_if_result(check_empty)),
-    )
+    @_retry_extended
     def instruments(self, **kwargs):
         """
         查询所有代码列表
@@ -1224,12 +1094,7 @@ class ExtQuotes(BaseQuotes):
 
         return to_data(result, **kwargs)
 
-    @retry(
-        wait=wait_random(min=1, max=10),
-        stop=stop_after_attempt(3),
-        retry_error_callback=return_last_value,
-        retry=(retry_if_exception_type() | retry_if_result(check_empty)),
-    )
+    @_retry_extended
     def quote(self, market='', symbol='', **kwargs):
         """
         查询五档行情
@@ -1244,12 +1109,7 @@ class ExtQuotes(BaseQuotes):
 
         return to_data(result, symbol=symbol, client=self, **kwargs)
 
-    @retry(
-        wait=wait_random(min=1, max=10),
-        stop=stop_after_attempt(3),
-        retry_error_callback=return_last_value,
-        retry=(retry_if_exception_type() | retry_if_result(check_empty)),
-    )
+    @_retry_extended
     def minute(self, market='', symbol='', **kwargs):
         """
         查询分时行情
@@ -1264,12 +1124,7 @@ class ExtQuotes(BaseQuotes):
 
         return to_data(result, symbol=symbol, client=self, **kwargs)
 
-    @retry(
-        wait=wait_random(min=1, max=10),
-        stop=stop_after_attempt(3),
-        retry_error_callback=return_last_value,
-        retry=(retry_if_exception_type() | retry_if_result(check_empty)),
-    )
+    @_retry_extended
     def minutes(self, market=None, symbol='', date='', **kwargs):
         """
         查询历史分时行情
@@ -1285,12 +1140,7 @@ class ExtQuotes(BaseQuotes):
 
         return to_data(result, symbol=symbol, client=self, **kwargs)
 
-    @retry(
-        wait=wait_random(min=1, max=10),
-        stop=stop_after_attempt(3),
-        retry_error_callback=return_last_value,
-        retry=(retry_if_exception_type() | retry_if_result(check_empty)),
-    )
+    @_retry_extended
     def bars(self, frequency='', market='', symbol='', start=0, offset=800, **kwargs):
         """
         查询k线数据
@@ -1305,57 +1155,15 @@ class ExtQuotes(BaseQuotes):
 
         frequency = get_frequency(frequency)
         market, symbol = self.validate(market, symbol)
-        
-        # 扩展市场服务器单次请求最大返回约700条数据，超过则需要分页请求
-        BATCH_SIZE = 700
-        
-        if offset <= BATCH_SIZE:
-            result = self.client.get_instrument_bars(
-                category=frequency, market=market, code=symbol, start=start, count=offset
-            )
-            return to_data(result, symbol=symbol, **kwargs)
-        
-        # 分页请求以突破700条限制
-        # 注意：通达信API的start参数表示从最新数据往回的偏移量
-        # start=0返回最新数据，start=700返回更早的历史数据
-        # 每批数据内部已按时间从旧到新排序，但后获取的批次是更早的历史数据
-        # 因此需要将后获取的数据插入到列表前面
-        all_data = []
-        remaining = offset
-        current_start = start
-        
-        while remaining > 0:
-            batch_count = min(remaining, BATCH_SIZE)
-            result = self.client.get_instrument_bars(
-                category=frequency, market=market, code=symbol, start=current_start, count=batch_count
-            )
-            
-            if not result:
-                break
-            
-            # 将历史数据插入到列表前面，保持时间顺序（从旧到新）
-            all_data = result + all_data
-            fetched = len(result)
-            
-            # 如果返回数据少于请求数量，说明已到数据末尾
-            if fetched < batch_count:
-                break
-                
-            remaining -= fetched
-            current_start += fetched
-            
-            # 添加请求间隔，避免触发服务器限流
-            if remaining > 0:
-                time.sleep(0.3)
-        
-        return to_data(all_data, symbol=symbol, **kwargs)
 
-    @retry(
-        wait=wait_random(min=1, max=10),
-        stop=stop_after_attempt(3),
-        retry_error_callback=return_last_value,
-        retry=(retry_if_exception_type() | retry_if_result(check_empty)),
-    )
+        def fetch(position, count):
+            return self.client.get_instrument_bars(
+                category=frequency, market=market, code=symbol, start=position, count=count,
+            )
+
+        return to_data(_bar_pages(fetch, start, offset, 700), symbol=symbol, **kwargs)
+
+    @_retry_extended
     def transaction(self, market=None, symbol='', start=0, offset=800, **kwargs):
         """
         查询分笔成交
@@ -1372,12 +1180,7 @@ class ExtQuotes(BaseQuotes):
 
         return to_data(result, symbol=symbol, client=self, **kwargs)
 
-    @retry(
-        wait=wait_random(min=1, max=10),
-        stop=stop_after_attempt(3),
-        retry_error_callback=return_last_value,
-        retry=(retry_if_exception_type() | retry_if_result(check_empty)),
-    )
+    @_retry_extended
     def transactions(self, market=None, symbol='', date='', start=0, offset=800, **kwargs):
         """
         查询历史分笔成交

@@ -1,125 +1,83 @@
 import hashlib
+from collections import OrderedDict
 from pathlib import Path
-from struct import calcsize
-from struct import unpack
+from struct import Struct
+from typing import TYPE_CHECKING, Any
 
-import httpx
-import pandas as pd
-from pandas import DataFrame
 from tqdm import tqdm
 
+from mootdx.consts import FREQUENCY
 from mootdx.consts import MARKET_BJ
 from mootdx.consts import MARKET_SH
 from mootdx.consts import MARKET_SZ
 from mootdx.logger import logger
 
+if TYPE_CHECKING:
+    from pandas import DataFrame as _Frame
+else:
+    _Frame = Any
+
 
 def get_stock_markets(symbols=None):
-    results = []
-
     assert isinstance(symbols, list), 'stock code need list type'
+    return [[get_stock_market(code), code.strip('sh').strip('sz').strip('bj')] for code in symbols]
 
-    if isinstance(symbols, list):
-        for symbol in symbols:
-            results.append([get_stock_market(symbol, string=False), symbol.strip('sh').strip('sz').strip('bj')])
 
-    return results
+_MARKETS = {'sh': MARKET_SH, 'sz': MARKET_SZ, 'bj': MARKET_BJ}
 
 
 def get_stock_market(symbol='', string=False):
-    """判断股票ID对应的证券市场匹配规则
-
-    ['43', '83', '87', '92'] 开头的为 bj
-    ['50', '51', '52', '53', '55', '56', '57', '58', '60', '90', '110'] 为 sh
-    ['00', '12'，'13', '18', '15', '16', '18', '20', '30', '39', '115'] 为 sz
-    ['5', '6', '9'] 开头的为 sh， 其余为 sz
-
-    :param string: False 返回市场ID，否则市场缩写名称
-    :param symbol: 股票ID, 若以 'sz', 'sh' 开头直接返回对应类型，否则使用内置规则判断
-    :return 'sh' or 'sz'
-    """
-
+    """优先使用显式市场前缀，其次按代码推断。返回市场 ID 或小写市场名。"""
     assert isinstance(symbol, str), 'stock code need str type'
-
-    market = 'sh'
-
     if symbol.startswith(('sh', 'sz', 'SH', 'SZ', 'bj', 'BJ')):
         market = symbol[:2].lower()
-
     elif symbol.startswith(('43', '83', '87', '92')):
         market = 'bj'
-
-    elif symbol.startswith(
-        ('50', '51', '52', '53', '55', '56', '57', '58', '60', '68', '90', '110', '113', '132', '204')
-    ):
+    elif symbol.startswith(('132', '204')):
         market = 'sh'
-
-    elif symbol.startswith(('00', '12', '13', '18', '15', '16', '18', '20', '30', '39', '115', '1318')):
+    elif symbol.startswith(('00', '12', '13', '18', '15', '16', '20', '30', '39', '115')):
         market = 'sz'
-
-    elif symbol.startswith(('5', '6', '9', '7')):
+    else:
         market = 'sh'
-
-
-
-    # logger.debug(f"market => {market}")
-
-    if string is False:
-        if market == 'sh':
-            market = MARKET_SH
-
-        if market == 'sz':
-            market = MARKET_SZ
-
-        if market == 'bj':
-            market = MARKET_BJ
-
-    # logger.debug(f"market => {market}")
-
-    return market
+    return _MARKETS[market] if string is False else market
 
 
 def gpcw(filepath):
-    cw_file = open(filepath, 'rb')
+    """兼容旧的 264 字段格式，仅返回第一只证券的代码和数据。"""
+    header, entry, fields = Struct('<3h1H3L'), Struct('<6s1c1L'), Struct('<264f')
+    with open(filepath, 'rb') as source:
+        if not header.unpack(source.read(header.size))[3]:
+            return None
+        code, _, offset = entry.unpack(source.read(entry.size))
+        source.seek(offset)
+        return code.decode(), fields.unpack(source.read(fields.size))
 
-    header_size = calcsize('<3h1H3L')
-    stock_item_size = calcsize('<6s1c1L')
 
-    data_header = cw_file.read(header_size)
-    stock_header = unpack('<3h1H3L', data_header)
-
-    max_count = stock_header[3]
-
-    for idx in range(0, max_count):
-        cw_file.seek(header_size + idx * calcsize('<6s1c1L'))
-        si = cw_file.read(stock_item_size)
-        stock_item = unpack('<6s1c1L', si)
-        code = stock_item[0].decode()
-        foa = stock_item[2]
-        cw_file.seek(foa)
-
-        info_data = cw_file.read(calcsize('<264f'))
-        cw_info = unpack('<264f', info_data)
-
-        logger.debug(f'{code}, {cw_info}')
-        return code, cw_info
+def _file_md5(path):
+    digest = hashlib.md5()
+    with path.open('rb') as source:
+        while block := source.read(256 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def md5sum(downfile):
-    """
-    文件的 md5 哈希值
-
-    :param downfile: 文件路径
-    :return: mixed
-    """
-
+    """计算本地文件的 MD5，读取失败时保留兼容接口的空返回。"""
     try:
-        md5_l = hashlib.md5()
-        md5_l.update(Path(downfile).read_bytes())
-        return md5_l.hexdigest()
-    except (IOError, FileNotFoundError) as e:
-        logger.warning(e)
+        return _file_md5(Path(downfile))
+    except OSError as error:
+        logger.warning(error)
         return None
+
+
+def _client_adjustment(adjust):
+    """仅识别普通 K 线接受的客户端复权别名。"""
+    key = (adjust or '').lower()
+    if key in ('01', 'qfq', 'before'):
+        return 'qfq'
+    if key in ('02', 'hfq', 'after'):
+        return 'hfq'
+    return None
 
 
 def to_data(v, **kwargs):
@@ -129,54 +87,41 @@ def to_data(v, **kwargs):
     :param v: mixed
     :return: pd.DataFrame
     """
+    import pandas as pd
 
     symbol = kwargs.get('symbol')
-    adjust = kwargs.get('adjust', '').lower()
+    adjust = _client_adjustment(kwargs.get('adjust'))
 
-    if adjust in ['01', 'qfq', 'before']:
-        adjust = 'qfq'
-    elif adjust in ['02', 'hfq', 'after']:
-        adjust = 'hfq'
-    else:
-        adjust = None
-
-    # 空值
-    if not isinstance(v, DataFrame) and not v:
-        return pd.DataFrame(data=None)
-
-    # DataFrame
-    if isinstance(v, DataFrame):
+    if isinstance(v, pd.DataFrame):
         result = v
-
-    # 列表
-    elif isinstance(v, list):
-        result = pd.DataFrame(data=v) if len(v) else None
-
-    # 字典
-    elif isinstance(v, dict):
-        result = pd.DataFrame(data=[v])
-
-    # 空值
+    elif isinstance(v, list) and v:
+        # K 线通常为同列的有序记录。按位置建表，异构行仍交给 pandas 按列名对齐。
+        columns = tuple(v[0]) if isinstance(v[0], OrderedDict) and 'datetime' in v[0] else ()
+        if columns and all(isinstance(row, dict) and tuple(row) == columns for row in v):
+            result = pd.DataFrame.from_records([tuple(row.values()) for row in v], columns=columns)
+        else:
+            result = pd.DataFrame(v)
+    elif isinstance(v, dict) and v:
+        result = pd.DataFrame([v])
     else:
-        result = pd.DataFrame(data=[])
+        return pd.DataFrame()
 
     if 'datetime' in result.columns:
-        result.index = pd.to_datetime(result.datetime)
-
+        try:
+            result.index = pd.to_datetime(result.datetime, format='%Y-%m-%d %H:%M')
+        except (ValueError, TypeError):
+            # 自定义解析器和秒线的时间格式与普通 K 线不同。
+            result.index = pd.to_datetime(result.datetime)
     if 'date' in result.columns:
         result.index = pd.to_datetime(result.date)
 
     if 'vol' in result.columns:
         result['volume'] = result.vol
 
-    if adjust and adjust in ['qfq', 'hfq'] and symbol:
+    if adjust and symbol:
         from mootdx.utils.adjust import to_adjust
 
         result = to_adjust(result, symbol=symbol, adjust=adjust)
-
-    # @file_cache(refresh_time=3600 * 24, filepath=get_config_path('cache/'))
-    # def cache_data(data):
-    #     return data
 
     return result
 
@@ -192,15 +137,10 @@ def to_file(df, filename=None):
     if filename is None or df is None:
         return None
 
-    path_name = Path(filename).parent
-    extension = Path(filename).suffix
-
-    # 目录不存在创建目录
-    Path(path_name).is_dir() or Path(path_name).mkdir(parents=True)
-
-    # methods = {'to_json': ['.json']}
-    # method = [k for k, v in methods if extension in v][0]
-    # getattr(pd, method)(filename)
+    path = Path(filename)
+    extension = path.suffix
+    if not path.parent.is_dir():
+        path.parent.mkdir(parents=True, exist_ok=True)
 
     if extension == '.csv':
         return df.to_csv(filename, encoding='utf-8', index=False)
@@ -250,43 +190,30 @@ def get_config_path(config='config.json'):
     :return: filename
     """
     filename = Path.home() / '.mootdx' / config
-    pathname = Path(filename).parent
-
-    Path(pathname).exists() or Path(pathname).mkdir(parents=True)
-    # Path(filename).exists() or Path(filename).write_text('None')
-
+    if not filename.parent.exists():
+        filename.parent.mkdir(parents=True, exist_ok=True)
     return str(filename)
 
 
-# days 的 vol 比 day 大 100 倍
-FREQUENCY = ['5m', '15m', '30m', '1h', 'days', 'week', 'mon', 'ex_1m', '1m', 'day', '3mon', 'year']
-
-
-# FREQUEN = [48,    16,   8,     4,     1,     "1/5",  "1/30", "ex_1m", 240, "1",   "1/90", "1/365"]
-# FREQUENCY = ["5m", "15m", "30m", "1h", "days", "week", "mon", "ex_1m", "1m", "day", "3mon", "year"]
-
-
 def get_frequency(frequency) -> int:
-    # FREQUENCY = ['5m', '15m', '30m', '1h', 'day', 'week', 'mon', '1m', '1m', 'day', '3mon', 'year']
-
+    if not isinstance(frequency, str):
+        return frequency
     try:
-        if isinstance(frequency, str):
-            frequency = FREQUENCY.index(frequency)
-        if isinstance(frequency, int):
-            frequency = frequency
+        return FREQUENCY.index(frequency)
     except ValueError:
-        frequency = 0
-
-    return frequency
+        return 0
 
 
-def stock_bj_a() -> pd.DataFrame:
+def stock_bj_a() -> _Frame:
     """
     东方财富网-京 A 股-实时行情
     http://quote.eastmoney.com/center/gridlist.html#hs_a_board
     :return: 实时行情
     :rtype: pandas.DataFrame
     """
+    import httpx
+    import pandas as pd
+
     url = 'http://82.push2.eastmoney.com/api/qt/clist/get'
     params = {
         'pn': '1',

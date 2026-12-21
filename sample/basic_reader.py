@@ -1,16 +1,12 @@
-from mootdx.reader import Reader
+"""从源码仓库自带的通达信文件离线读取日线和分钟线。"""
+from pathlib import Path
 
-# 初始化通达信文件读取类
-reader = Reader.factory(market="std", tdxdir="../fixtures")  # 标准市场
-# reader = Reader.factory(market='ext', tdxdir='../fixtures') # 扩展市场
+if __name__ == '__main__':
+    from mootdx.reader import Reader
 
-# 读取分钟数据
-minute = reader.minute(symbol="600000")
-
-# 读取时间线数据
-fzline = reader.fzline(symbol="600000")
-
-# 读取日数据
-daily = reader.daily(symbol="600000")
-
-print(minute, fzline, daily)
+    # 使用自己的数据时，改为包含 vipdoc 的通达信根目录。
+    tdxdir = Path(__file__).resolve().parents[1] / 'tests' / 'fixtures'
+    reader = Reader.factory(market='std', tdxdir=tdxdir)
+    print(reader.daily(symbol='688001').tail())
+    print(reader.minute(symbol='688001').tail())
+    print(reader.fzline(symbol='688001').tail())

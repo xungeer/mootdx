@@ -1,14 +1,17 @@
 # cython: language_level=3
 import struct
 from collections import OrderedDict
+from operator import mul
 
 from mootdx._protocol.constants import TDXParams
 from mootdx._protocol.parser.base import BaseParser
 
 
 FINANCE_INFO_FORMAT = "<fHHII30f"
-FINANCE_INFO_SIZE = struct.calcsize(FINANCE_INFO_FORMAT)
-FINANCE_RECORD_SIZE = 7 + FINANCE_INFO_SIZE
+_FINANCE_INFO = struct.Struct(FINANCE_INFO_FORMAT)
+_SECURITY_ID = struct.Struct("<B6s")
+FINANCE_INFO_SIZE = _FINANCE_INFO.size
+FINANCE_RECORD_SIZE = _SECURITY_ID.size + FINANCE_INFO_SIZE
 
 
 def _encode_stock(market, code):
@@ -69,109 +72,54 @@ def _build_finance_request(all_stock):
     return header + body
 
 
-def _parse_finance_record(record):
-    if len(record) != FINANCE_RECORD_SIZE:
-        raise ValueError(
-            f"invalid finance record length: expected={FINANCE_RECORD_SIZE}, actual={len(record)}"
-        )
-
-    market, code = struct.unpack("<B6s", record[:7])
-    if market not in (TDXParams.MARKET_SZ, TDXParams.MARKET_SH, TDXParams.MARKET_BJ):
-        raise ValueError(f"invalid finance record market: {market}")
-    try:
-        code = code.decode("ascii")
-    except UnicodeDecodeError as exc:
-        raise ValueError("invalid finance record code") from exc
-
-    (
-        liutongguben,
-        province,
-        industry,
-        updated_date,
-        ipo_date,
-        zongguben,
-        guojiagu,
-        faqirenfarengu,
-        farengu,
-        bgu,
-        hgu,
-        zhigonggu,
-        zongzichan,
-        liudongzichan,
-        gudingzichan,
-        wuxingzichan,
-        gudongrenshu,
-        liudongfuzhai,
-        changqifuzhai,
-        zibengongjijin,
-        jingzichan,
-        zhuyingshouru,
-        zhuyinglirun,
-        yingshouzhangkuan,
-        yingyelirun,
-        touzishouyu,
-        jingyingxianjinliu,
-        zongxianjinliu,
-        cunhuo,
-        lirunzonghe,
-        shuihoulirun,
-        jinglirun,
-        weifenlirun,
-        baoliu1,
-        baoliu2,
-    ) = struct.unpack(FINANCE_INFO_FORMAT, record[7:])
-
-    def _get_v(value):
-        return value
-
-    return OrderedDict(
-        [
-            ("market", market),
-            ("code", code),
-            ("liutongguben", _get_v(liutongguben) * 10000),
-            ("province", province),
-            ("industry", industry),
-            ("updated_date", updated_date),
-            ("ipo_date", ipo_date),
-            ("zongguben", _get_v(zongguben) * 10000),
-            ("guojiagu", _get_v(guojiagu) * 10000),
-            ("faqirenfarengu", _get_v(faqirenfarengu) * 10000),
-            ("farengu", _get_v(farengu) * 10000),
-            ("bgu", _get_v(bgu) * 10000),
-            ("hgu", _get_v(hgu) * 10000),
-            ("zhigonggu", _get_v(zhigonggu) * 10000),
-            ("zongzichan", _get_v(zongzichan) * 10000),
-            ("liudongzichan", _get_v(liudongzichan) * 10000),
-            ("gudingzichan", _get_v(gudingzichan) * 10000),
-            ("wuxingzichan", _get_v(wuxingzichan) * 10000),
-            ("gudongrenshu", _get_v(gudongrenshu)),
-            ("liudongfuzhai", _get_v(liudongfuzhai) * 10000),
-            ("changqifuzhai", _get_v(changqifuzhai) * 10000),
-            ("zibengongjijin", _get_v(zibengongjijin) * 10000),
-            ("jingzichan", _get_v(jingzichan) * 10000),
-            ("zhuyingshouru", _get_v(zhuyingshouru) * 10000),
-            ("zhuyinglirun", _get_v(zhuyinglirun) * 10000),
-            ("yingshouzhangkuan", _get_v(yingshouzhangkuan) * 10000),
-            ("yingyelirun", _get_v(yingyelirun) * 10000),
-            ("touzishouyu", _get_v(touzishouyu) * 10000),
-            ("jingyingxianjinliu", _get_v(jingyingxianjinliu) * 10000),
-            ("zongxianjinliu", _get_v(zongxianjinliu) * 10000),
-            ("cunhuo", _get_v(cunhuo) * 10000),
-            ("lirunzonghe", _get_v(lirunzonghe) * 10000),
-            ("shuihoulirun", _get_v(shuihoulirun) * 10000),
-            ("jinglirun", _get_v(jinglirun) * 10000),
-            ("weifenpeilirun", _get_v(weifenlirun) * 10000),
-            ("meigujingzichan", _get_v(baoliu1)),
-            ("baoliu2", _get_v(baoliu2)),
-        ]
-    )
+# 0x0010 固定记录的字段顺序和换算倍数。保留已有列名，换算依据见财务接口文档。
+# 2026 年三季报样本的金额为千元，股本为万股。部分旧列名与当前字段含义不同。
+_FIELD_MULTIPLIERS = {
+    "liutongguben": 10_000,
+    "province": 1,
+    "industry": 1,
+    "updated_date": 1,
+    "ipo_date": 1,
+    "zongguben": 10_000,
+    "guojiagu": 10_000,  # 含义未核实，维持历史输出
+    "faqirenfarengu": 1_000,  # 样本对应上年同期归母净利润
+    "farengu": 1_000,  # 样本对应上年同期营业收入
+    "bgu": 10_000,
+    "hgu": 10_000,
+    "zhigonggu": 1,  # 样本对应基本每股收益，元/股
+    "zongzichan": 1_000,
+    "liudongzichan": 1_000,
+    "gudingzichan": 1_000,
+    "wuxingzichan": 1_000,
+    "gudongrenshu": 1,
+    "liudongfuzhai": 1_000,
+    "changqifuzhai": 1_000,  # 样本对应少数股东权益
+    "zibengongjijin": 1_000,
+    "jingzichan": 1_000,
+    "zhuyingshouru": 1_000,
+    "zhuyinglirun": 1_000,  # 样本对应营业成本或营业支出
+    "yingshouzhangkuan": 1_000,
+    "yingyelirun": 1_000,
+    "touzishouyu": 1_000,
+    "jingyingxianjinliu": 1_000,
+    "zongxianjinliu": 1_000,
+    "cunhuo": 1_000,
+    "lirunzonghe": 1_000,
+    "shuihoulirun": 1_000,
+    "jinglirun": 1_000,
+    "weifenpeilirun": 1_000,
+    "meigujingzichan": 1,
+    "baoliu2": 1,
+}
+FINANCE_FIELDS = ("market", "code", *_FIELD_MULTIPLIERS)
+_MULTIPLIERS = tuple(_FIELD_MULTIPLIERS.values())
 
 
 def _parse_finance_response(body_buf):
     if len(body_buf) < 2:
         raise ValueError("finance response is missing the record count")
 
-    (record_count,) = struct.unpack("<H", body_buf[:2])
+    (record_count,) = struct.unpack_from("<H", body_buf)
     expected_size = 2 + record_count * FINANCE_RECORD_SIZE
     if len(body_buf) != expected_size:
         raise ValueError(
@@ -179,11 +127,19 @@ def _parse_finance_response(body_buf):
         )
 
     records = []
-    pos = 2
-    for _ in range(record_count):
-        record = body_buf[pos : pos + FINANCE_RECORD_SIZE]
-        records.append(_parse_finance_record(record))
-        pos += FINANCE_RECORD_SIZE
+    for pos in range(2, expected_size, FINANCE_RECORD_SIZE):
+        market, code = _SECURITY_ID.unpack_from(body_buf, pos)
+        if market not in (TDXParams.MARKET_SZ, TDXParams.MARKET_SH, TDXParams.MARKET_BJ):
+            raise ValueError(f"invalid finance record market: {market}")
+        try:
+            code = code.decode("ascii")
+        except UnicodeDecodeError as exc:
+            raise ValueError("invalid finance record code") from exc
+
+        values = _FINANCE_INFO.unpack_from(body_buf, pos + _SECURITY_ID.size)
+        row = OrderedDict(market=market, code=code)
+        row.update(zip(_FIELD_MULTIPLIERS, map(mul, values, _MULTIPLIERS), strict=True))
+        records.append(row)
     return records
 
 

@@ -1,59 +1,27 @@
 # cython: language_level=3
-import struct
-from pathlib import Path
-
+import numpy as np
 import pandas as pd
 
-from mootdx._protocol.reader.base_reader import BaseReader
-from mootdx._protocol.reader.base_reader import TdxFileNotFoundException
+from mootdx._protocol.reader.base_reader import _BarReader
+from mootdx._protocol.reader.base_reader import _daily_index
 
 
-class TdxExHqDailyBarReader(BaseReader):
-    """
-    读取通达信数据
-    """
+class TdxExHqDailyBarReader(_BarReader):
+    """读取通达信扩展市场日线。"""
 
-    def parse_data_by_file(self, filename):
-        """
-        按文件名解析内容
-        :param filename:
-        :return:
-        """
-        if not Path(filename).is_file():
-            raise TdxFileNotFoundException(f"no tdx kline data, please check path {filename}")
-
-        content = Path(filename).read_bytes()
-        content = self.unpack_records("<IffffIIf", content)  # noqa
-
-        return content
+    _format = "<IffffIIf"
+    _fields = ("date", *_BarReader._prices, "amount", "volume", "jiesuan")
 
     def get_df(self, code_or_file, **kwargs):
-        """
-        转换 pd.DataFrame 格式
-        :param code_or_file:
-        :param kwargs:
-        :return:
-        """
-        columns = ["date", "open", "high", "low", "close", "amount", "volume", "jiesuan", "hk_stock_amount"]  # noqa
-        data = [self._df_convert(row) for row in self.parse_data_by_file(code_or_file)]
+        rows = self._bar_array(self._bar_path(code_or_file))
+        index = _daily_index(rows["date"])
+        if not rows.size:
+            return pd.DataFrame(columns=[*self._fields[1:], "hk_stock_amount"], index=index)
 
-        df = pd.DataFrame(data=data, columns=columns)
-        df.index = pd.to_datetime(df.date)
-        df = df[["open", "high", "low", "close", "amount", "volume", "jiesuan", "hk_stock_amount"]]  # noqa
-
-        return df
-
-    @staticmethod
-    def _df_convert(row):
-        """
-
-        :param row:
-        :return:
-        """
-        t_date = str(row[0])
-        datestr = t_date[:4] + "-" + t_date[4:6] + "-" + t_date[6:]
-
-        (hk_stock_amount,) = struct.unpack("<f", struct.pack("<I", row[5]))
-        new_row = (datestr, row[1], row[2], row[3], row[4], row[5], row[6], row[7], hk_stock_amount)
-
-        return new_row
+        data = {field: self._as_float(rows[field]) for field in self._prices}
+        data["amount"] = rows["amount"].astype(np.int64)
+        data["volume"] = rows["volume"].astype(np.int64)
+        data["jiesuan"] = self._as_float(rows["jiesuan"])
+        # 同一组四字节在港股文件中表示浮点成交额。
+        data["hk_stock_amount"] = self._as_float(rows["amount"].view("<f4"))
+        return pd.DataFrame(data, index=index)

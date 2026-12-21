@@ -3,8 +3,6 @@ import struct
 
 from mootdx._protocol import logger
 from mootdx._protocol.parser.base import BaseParser
-from mootdx._protocol.reader.block_reader import BlockReader
-from mootdx._protocol.reader.block_reader import BlockReader_TYPE_FLAT
 
 
 class GetBlockInfoMeta(BaseParser):
@@ -64,6 +62,8 @@ def get_and_parse_block_info(client, block_file):
     :param block_file: 板块文件名
     :return:
     """
+    from mootdx._protocol.reader.block_reader import BlockReader, BlockReader_TYPE_FLAT
+
     try:
         meta = client.get_block_info_meta(block_file)
 

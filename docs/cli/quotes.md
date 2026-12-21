@@ -1,65 +1,37 @@
 # `mootdx quotes`
 
-## 用途
+查询单个证券的在线 K 线，默认打印 `600000` 的日线。指定输出文件后，命令仍会打印结果。要批量下载多个证券，请使用 [`bundle`](bundle.md)。
 
-连接通达信在线行情服务器，读取单个证券的 K 线数据，并在终端显示或导出到文件。
+```shell
+mootdx quotes
+mootdx quotes --symbol 600000 --action minute --output 600000-1m.csv
+python -m mootdx quotes -s 000001 -a fzline -o 000001-5m.json
+```
 
 ## 参数
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `-o, --output TEXT` | 不写文件 | 按文件扩展名导出结果。 |
-| `-s, --symbol TEXT` | `600000` | 证券代码。 |
-| `-a, --action TEXT` | `bars` | 操作名称；当前实现的限制见下文。 |
-| `-m, --market TEXT` | `std` | `std` 为标准市场，`ext` 为扩展市场。 |
+| `-o, --output TEXT` | 仅打印 | 按文件后缀导出，详见[输出格式](index.md#export-formats)。 |
+| `-s, --symbol TEXT` | `600000` | 证券代码。扩展市场同时填写市场 ID，例如 `'47#IFL0'`。 |
+| `-a, --action TEXT` | `bars` | K 线周期，见下表。 |
+| `-m, --market TEXT` | `std` | 标准市场使用 `std`，扩展市场使用 `ext`。 |
 | `-h, --help` | — | 显示帮助。 |
 
-## 当前 action 行为
+## K 线周期
 
-当前版本会在执行时把 action 固定为 `bars`，并使用频率 9 请求日 K。因此：
+`quotes` 和 `bundle` 共用下表。参数区分大小写。为保持兼容，遇到未知值仍会查询日线。
 
-- 不传 `--action` 时读取日 K。
-- `--action daily` 读取日 K。
-- `--action minute` **仍然读取日 K**。
-- `--action fzline` **仍然读取日 K**。
-- 其它 action 文本也仍然读取日 K。
+| `--action` | 传给 `bars()` 的 `frequency` | 周期 |
+| --- | --- | --- |
+| `bars`、`daily` 或省略 | `9` | 日线 |
+| `minute` | `8` | 1 分钟线 |
+| `fzline` | `0` | 5 分钟线 |
 
-在该实现修复前，请只把 `mootdx quotes` 当作在线日 K 命令使用；不要依赖旧文档中关于 1 分钟或 5 分钟 action 的描述。
+旧版 `quotes` 会将 `minute` 和 `fzline` 也按日线查询。升级前若用这两个参数导出过数据，请检查历史文件的时间间隔，必要时重新下载，避免混合不同周期。
 
-## 示例
+## 数据范围
 
-读取默认证券的在线日 K：
+默认从最新位置向前请求最多 800 条。标准市场一次最多请求 800 条，扩展市场按每页最多 700 条分批请求，满页后若还需下一页，保留 0.3 秒的等待。实际条数取决于服务器返回的数据。
 
-```shell
-mootdx quotes
-```
-
-读取指定证券并导出 CSV：
-
-```shell
-mootdx quotes --symbol 600000 --output 600000-daily.csv
-```
-
-显式写出当前有效的数据类型：
-
-```shell
-python -m mootdx quotes -s 000001 -a daily
-```
-
-命令执行后即使写入了文件，也仍会在终端打印 DataFrame。
-
-## 输出文件
-
-当前导出工具识别 `.csv`、`.json`、`.xlsx`、`.xls` 和 `.h5`。Excel 和 HDF5 导出
-需要 pandas 对应的可选引擎，例如 `openpyxl` 或 `tables`；Mootdx 当前没有自动安装
-这些引擎，现代 pandas 环境通常也没有 `.xls` writer。目标文件已经存在时会被覆盖。
-
-## 边界与限制
-
-- 命令需要外网和可连接的通达信 TCP 行情服务器。
-- 标准市场每次命令使用 `bars()` 的默认范围：从最新位置开始，最多请求 800 条。
-- CLI 没有提供 `start`、`offset` 或更多 K 线周期参数；这些能力需要使用 Python API。
-- `--market ext` 只选择扩展市场客户端，扩展市场 symbol 还需携带市场 ID，例如 `市场ID#代码`；CLI 没有单独的市场 ID 参数。
-- 首次运行若缺少 `~/.mootdx/config.json`，或现有文件不是有效 JSON，行情客户端会先
-  测速并重写配置。
-- `--action` 和 `--market` 没有枚举校验，不能据此判断输入一定有效。
+要指定 `start`、`offset`、其他周期或复权方式，参见[标准市场](../api/quote1.md)和[扩展市场](../api/quote2.md) Python 接口。

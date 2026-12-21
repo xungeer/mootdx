@@ -1,11 +1,12 @@
 # cython: language_level=3
-from mootdx._protocol.crawler.history_financial_crawler import HistoryFinancialCrawler
+from mootdx._protocol.exceptions import ValidationException
 from mootdx._protocol.reader.base_reader import BaseReader
+from mootdx.financial._records import read_report
 
 
 class HistoryFinancialReader(BaseReader):
     """
-    使用 history_financial_cralwer 里面的HistoryFinancialCrawler完成此功能，这个reader仅对其做简单的封装
+    读取历史财务文件，沿用协议层的三位编号列名。
     """
 
     def get_df(self, data_file, **kwargs):
@@ -18,9 +19,9 @@ class HistoryFinancialReader(BaseReader):
         :return: pandas DataFrame格式的历史财务数据
         """
 
-        crawler = HistoryFinancialCrawler()
-
-        with open(data_file, "rb") as df:
-            data = crawler.parse(download_file=df)
-
-        return crawler.to_df(data)
+        with open(data_file, "rb") as source:
+            data = read_report(source, frame=True, missing_dat=ValidationException)
+        if data.empty:
+            return None
+        data.columns = ["report_date", *(f"col{i:03d}" for i in range(1, len(data.columns)))]
+        return data

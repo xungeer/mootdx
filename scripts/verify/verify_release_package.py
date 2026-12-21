@@ -84,10 +84,17 @@ def main():
         history = (ROOT / 'docs/history.md').read_text()
         section = re.search(rf'^## {re.escape(tag)}(?:\s|\().*?\n(.*?)(?=^## |\Z)', history, re.M | re.S)
         require(section is not None, 'version is missing from changelog')
-        section_text = section.group(1).strip().replace('(upgrade-0.13.md)',
-                        f'(https://github.com/xungeer/mootdx/blob/{tag}/docs/upgrade-0.13.md)')
+        docs_url = f'https://github.com/xungeer/mootdx/blob/{tag}/docs'
+        guide = f"upgrade-{version.rsplit('.', 1)[0]}.md"
+        require((ROOT / 'docs' / guide).is_file(), f'missing upgrade guide: {guide}')
+        # Release notes render outside docs/, so pin relative Markdown links to this tag.
+        section_text = re.sub(
+            r'\]\(([\w./-]+\.md(?:#[\w-]+)?)\)',
+            lambda match: f']({docs_url}/{match[1]})',
+            section.group(1).strip(),
+        )
         notes = (f'# Mootdx {tag}\n\n' + section_text
-                 + f'\n\n升级与安装：[v{version} 升级说明](https://github.com/xungeer/mootdx/blob/{tag}/docs/upgrade-0.13.md)。\n'
+                 + f'\n\n[升级与安装指南]({docs_url}/{guide})\n'
                  + '\n本次仅在 xungeer/mootdx 的 GitHub 发布；未上传 PyPI。安装包及校验清单见附件。\n')
         args.notes.write_text(notes)
     require(args.dist or args.installed or args.notes, 'choose --dist, --installed or --notes')

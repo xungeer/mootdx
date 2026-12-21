@@ -1,3 +1,4 @@
+# 早期复权公式与字段对照笔记。可运行的 Mootdx 示例见 basic_adjust.py。
 # # @Author  : BoPo
 # # @Time    : 2022/1/18 15:47
 # # @Function:
