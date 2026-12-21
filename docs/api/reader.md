@@ -1,118 +1,95 @@
-# 离线行情：`Reader`
+# 离线行情 `Reader`
 
-`Reader` 解析通达信客户端数据目录中的原始行情文件。原始文件读取不连接行情主站；
-只有 `daily(..., adjust='qfq'/'hfq')` 的客户端复权路径会联网。入口是
-`Reader.factory()`；`tdxdir` 必须指向一个已经存在的通达信目录。
+`Reader` 从通达信客户端的数据目录读取原始二进制文件。原始行情读取无需连接行情主站。标准市场日线需要复权时，先了解[复权方式与数据来源](adjustment.md)。
+
+## 从样本开始
+
+在仓库根目录可直接运行以下示例。使用自己的数据时，将 `tdxdir` 改为包含 `vipdoc` 的目录，例如 `C:/new_tdx`。传入不存在的目录会在创建读取器时抛出异常。
 
 ```python
 from mootdx.reader import Reader
 
-reader = Reader.factory(market='std', tdxdir='C:/new_tdx')
+tdxdir = 'tests/fixtures'
+reader = Reader.factory(market='std', tdxdir=tdxdir)
+daily = reader.daily(symbol='688001')
+one_minute = reader.minute(symbol='688001')
+five_minutes = reader.fzline(symbol='688001')
+print(daily.tail())
+print(one_minute.tail())
+print(five_minutes.tail())
 ```
 
-如果目录不存在，构造 `Reader` 时会立即抛出异常。`market='ext'` 创建扩展市场读取器；
-其他值都会回落到标准市场读取器，因此建议只使用 `std` 或 `ext`。
-
-## 数据目录
-
-标准市场文件通常位于：
-
-```text
-C:/new_tdx/
-└── vipdoc/
-    ├── sh/
-    │   ├── lday/sh600000.day
-    │   ├── minline/sh600000.lc1
-    │   └── fzline/sh600000.lc5
-    ├── sz/
-    └── bj/
-```
-
-扩展市场文件位于 `vipdoc/ds/`，代码使用 `市场 ID#品种代码`，例如
-`4#CF7D0LAO`。读取器会根据证券代码、目录和扩展名查找文件；它不解析通达信“数据
-导出”功能生成的文本文件，文本转换请参见[辅助工具](extras.md)。
+样本用于核对文件解析，各周期覆盖的日期可能不同。读取器只在 `market='ext'` 时选择扩展市场，其他值均选择标准市场。通达信“数据导出”生成的文本文件请用[辅助工具](extras.md)转换。
 
 ## 标准市场行情
 
-### 日线
+标准代码可以带 `sh`、`sz` 或 `bj` 前缀。未带前缀时会按代码推断市场。下表中的路径相对于 `tdxdir`，以上海市场为例。
 
-```python
-daily = reader.daily(symbol='600036')
-```
+| 方法 | 文件查找顺序 | 文件缺失时 |
+| --- | --- | --- |
+| `daily('688001')` | `vipdoc/sh/lday/sh688001.day` | 空 DataFrame |
+| `minute('688001')` | `vipdoc/sh/minline/sh688001.lc1`，再查 `.1` | `None` |
+| `minute('688001', suffix=5)` 或 `fzline('688001')` | `vipdoc/sh/fzline/sh688001.lc5`，再查 `.5` | `None` |
 
-`daily()` 读取 `.day` 文件并返回 `pandas.DataFrame`。文件不存在时返回空
-DataFrame。代码可以带 `sh`、`sz`、`bj` 前缀；未带前缀时由代码规则推断市场。
+`suffix` 取整数 `5` 或字符串 `'5'` 时读取五分钟线，其他值读取一分钟线。读取器采用第一个存在的文件。若该文件损坏，不会改读下一种格式。
 
-`daily()` 还接受 `adjust='qfq'` 或 `adjust='hfq'`：
+### 价格、量额和日期
 
-```python
-qfq = reader.daily(symbol='600036', adjust='qfq')
-```
+读到行情后返回 `pandas.DataFrame`，索引名为 `date`。行按原文件顺序排列，重复时间不会去重。六列依次为 `open`、`high`、`low`、`close`、`amount`、`volume`。导出时要保留日期，可以先用 `daily.reset_index()` 将索引转成列。
 
-这条路径会联网查询通达信除权除息数据并缓存到 `~/.mootdx/xdxr/`，随后还会从新浪
-获取复权因子并缓存到 `~/.mootdx/caches/factor/`。因此“读取本地日线并复权”不是
-纯离线操作。只读取原始文件时不要传 `adjust`。
+- 日线按证券类型分别换算四个价格和成交量。沪深京 A 股的价格和成交量都乘以 0.01。沪深基金和债券的价格乘以 0.001，沪市成交量保留原值，深市成交量乘以 0.01。
+- 分钟线 `.lc1` 和 `.lc5` 直接使用文件中的浮点价格，旧版 `.1` 和 `.5` 将整数价格除以 100。分钟线成交量保留文件中的整数值。对比日线与分钟线时，请先统一成交量单位。
+- 日线和分钟线均直接读取文件中的成交额 `amount`，不根据价格和成交量反推。
 
-### 一分钟线和五分钟线
+### 空文件和损坏记录
 
-```python
-one_minute = reader.minute(symbol='600036', suffix=1)
-five_minutes = reader.minute(symbol='600036', suffix=5)
-
-# fzline() 等价于 minute(..., suffix=5)
-five_minutes = reader.fzline(symbol='600036')
-```
-
-`suffix=5` 查找 `fzline` 下的 `.lc5` 或 `.5` 文件；其他值查找 `minline` 下的
-`.lc1` 或 `.1` 文件。找到文件时返回 DataFrame，未找到时返回 `None`。
+日线、分钟线每条记录 32 字节。文件末尾只写入了部分记录时，读取器会抛出 `struct.error`。零字节日线文件返回带列名的空表，零字节分钟线文件会抛出 `AttributeError`。标准日线中无法解析的日期显示为 `NaT`，分钟线中的非法日期或时间可能引发日期解析异常。
 
 ## 板块文件 {#block-files}
 
-`block()` 解析 `T0002/hq_cache` 下的板块或配置文件：
+`block()` 在 `T0002/hq_cache` 下读取板块或配置文件，缺少文件时返回 `None`。
 
 ```python
 concepts = reader.block(symbol='block_gn.dat')
 grouped = reader.block(symbol='block_gn.dat', group=True)
+print(concepts.head())
+print(grouped[['blockname', 'stock_count']].head())
 ```
 
-常见文件包括 `block_gn.dat`、`block_fg.dat`、`block_zs.dat`、`hkblock.dat`、
-`tdxhy.cfg` 和 `tdxzs.cfg`。返回值取决于文件类型和 `group`，可能是 DataFrame、
-字典或 `None`。
+`block_gn.dat`、`block_fg.dat` 和 `block_zs.dat` 默认每个成分一行，列为 `blockname`、`block_type`、`code_index`、`code`。其中 `code_index` 从 0 开始。传入 `group=True` 后每个板块一行，后两列变为 `stock_count` 和用逗号连接代码的 `code_list`。
 
-`block_new()` 操作 `T0002/blocknew` 下的自定义板块：
+`hkblock.dat`、`tdxhy.cfg` 和 `tdxzs.cfg` 等配置文件按文本字段返回 DataFrame。`incon.dat` 位于 `T0002` 目录，返回字典。
+
+### 自定义板块
+
+`block_new()` 传入非空代码列表时会写入 `T0002/blocknew`。目录必须已存在，重复创建同名板块会报错。下面用临时目录演示，避免改动客户端数据。
 
 ```python
-# 创建板块；目录必须已经存在
-reader.block_new(name='自选示例', symbol=['600036', '000001'])
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-# 查询指定板块，返回代码列表或 None
-codes = reader.block_new(name='自选示例')
-
-# 查询全部板块，返回 DataFrame
-blocks = reader.block_new(group=True)
+with TemporaryDirectory() as root:
+    Path(root, 'T0002', 'blocknew').mkdir(parents=True)
+    custom = Reader.factory(tdxdir=root)
+    custom.block_new(name='自选示例', symbol=['600036', '000001'])
+    codes = custom.block_new(name='自选示例')
+    blocks = custom.block_new(group=True)
+    print(sorted(codes))
+    print(blocks)
 ```
 
-创建操作会修改通达信本地文件；调用前请自行备份 `T0002/blocknew`。
+查询已有板块时，指定名称返回去重后的代码列表，未匹配到名称返回 `None`。不指定名称时返回所有板块的 DataFrame。
 
 ## 扩展市场文件
 
-```python
-ext = Reader.factory(market='ext', tdxdir='C:/new_tdx')
+扩展市场文件位于 `vipdoc/ds/` 下，使用 `市场 ID#品种代码` 查找。例如 `4#CF7D0LAO` 对应 `vipdoc/ds/lday/4#CF7D0LAO.day`。
 
-daily = ext.daily(symbol='4#CF7D0LAO')
-minute = ext.minute(symbol='4#CF7D0LAO')
-five_minutes = ext.fzline(symbol='4#CF7D0LAO')
+```python
+ext = Reader.factory(market='ext', tdxdir=tdxdir)
+ext_daily = ext.daily(symbol='4#CF7D0LAO')
+print(ext_daily.tail())
 ```
 
-扩展读取器提供 `daily()`、`minute()` 和 `fzline()`，但 `minute()` 没有 `suffix`
-参数。代码必须能映射到 `vipdoc/ds` 中的真实文件名。`daily()`、`minute()` 在文件
-不存在时返回 `None`；当前 `fzline()` 不会预先保护缺失路径，调用前应确认对应
-`.lc5` 文件存在。
+扩展日线另有 `jiesuan` 和 `hk_stock_amount` 两列。`amount` 和 `hk_stock_amount` 用整数和浮点数两种格式读取同一段字节，使用时应按品种选择，不能相加。
 
-## 返回值差异
-
-- `StdReader.daily()` 经过统一转换，空结果是空 DataFrame。
-- 标准分钟线和多数扩展读取接口在文件不存在时返回 `None`。
-- 成功读取的行情数据以时间为索引；具体列由文件格式决定。
-- 本页面只描述 `Reader` 的高层公开入口，`mootdx._protocol.reader` 属于内部实现，
-  不承诺兼容性。
+`ext.daily()` 和 `ext.minute()` 找不到文件时返回 `None`。`ext.minute()` 不接受 `suffix` 参数，依次查找 `minline` 下的 `.lc1` 和 `.1`。`ext.fzline()` 只查找 `fzline` 下的 `.lc5`，指定代码但缺少文件时会抛出 `TdxFileNotFoundException`。这两个兼容入口仍使用扩展日线布局解码文件，使用前需核对文件格式和时间粒度。

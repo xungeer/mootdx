@@ -1,6 +1,8 @@
 # cython: language_level=3
 import struct
 from datetime import datetime
+from math import ldexp
+from operator import index
 
 from mootdx._protocol.constants import BJ_A_STOCK_PREFIXES
 from mootdx._protocol.constants import SECURITY_COEFFICIENT
@@ -10,135 +12,57 @@ from mootdx._protocol.logger import logger
 
 
 def get_price(data, pos):
-    """
-    分析了一下，貌似是类似utf-8的编码方式保存有符号数字
-
-    :param data:
-    :param pos:
-    :return:
-    """
-
-    pos_byte = 6
-
-    bdata = index_bytes(data, pos)
-    int_data = bdata & 0x3F
-
-    if bdata & 0x40:
-        sign = True
-    else:
-        sign = False
-
-    if bdata & 0x80:
-        while True:
-            pos += 1
-
-            bdata = index_bytes(data, pos)
-
-            int_data += (bdata & 0x7F) << pos_byte
-            pos_byte += 7
-
-            if bdata & 0x80:
-                pass
-            else:
-                break
-
+    """首字节含符号和 6 位数值，后续每个字节补 7 位，最高位表示继续。"""
+    first = byte = data[pos]
+    value = first & 0x3F
     pos += 1
-
-    if sign:
-        int_data = -int_data
-
-    return int_data, pos
+    shift = 6
+    while byte & 0x80:
+        byte = data[pos]
+        value += (byte & 0x7F) << shift
+        pos += 1
+        shift += 7
+    return (-value if first & 0x40 else value), pos
 
 
 def get_volume(vol):
-    """
-    获取交易量
-    :param vol:
-    :return:
-    """
+    """解码通达信量额字段，保留历史解码器对小指数的特殊处理。"""
     if vol == 0:
         return 0.0
 
-    logpoint = vol >> (8 * 3)
-
-    hleax = (vol >> (8 * 2)) & 0xFF  # [2]
-    lheax = (vol >> 8) & 0xFF  # [1]
-    lleax = vol & 0xFF  # [0]
-
-    dw_ecx = logpoint * 2 - 0x7F
-    dw_edx = logpoint * 2 - 0x86
-
-    dw_esi = logpoint * 2 - 0x8E
-    dw_eax = logpoint * 2 - 0x96
-
-    if dw_ecx < 0:
-        tmp_eax = -dw_ecx
-    else:
-        tmp_eax = dw_ecx
-
-    dbl_xmm6 = pow(2.0, tmp_eax)
-
-    if dw_ecx < 0:
-        dbl_xmm6 = 1.0 / dbl_xmm6
-
-    if hleax > 0x80:
-        dwtmpeax = dw_edx + 1
-        tmpdbl_xmm3 = pow(2.0, dwtmpeax)
-
-        dbl_xmm0 = pow(2.0, dw_edx) * 128.0
-        dbl_xmm0 += (hleax & 0x7F) * tmpdbl_xmm3
-        dbl_xmm4 = dbl_xmm0
-
-    else:
-        if dw_edx >= 0:
-            dbl_xmm0 = pow(2.0, dw_edx) * hleax
-        else:
-            dbl_xmm0 = (1 / pow(2.0, dw_edx)) * hleax
-
-        dbl_xmm4 = dbl_xmm0
-
-    dbl_xmm3 = pow(2.0, dw_esi) * lheax
-    dbl_xmm1 = pow(2.0, dw_eax) * lleax
-
-    if hleax & 0x80:
-        dbl_xmm3 *= 2.0
-        dbl_xmm1 *= 2.0
-
-    dbl_ret = dbl_xmm6 + dbl_xmm4 + dbl_xmm3 + dbl_xmm1
-
-    return dbl_ret
+    vol = index(vol)  # 兼容 NumPy 等整数标量，避免无符号指数下溢。
+    # 当最高字节小于 67 (0x43) 且第二字节 <= 0x80 时，
+    # 旧版单独反转了第二字节的负指数。
+    # 保留逐字节的加法顺序，避免低位舍入发生变化。
+    if vol < 0x43000000:
+        high = (vol >> 16) & 0xFF
+        if high <= 0x80:
+            exponent = 2 * (vol >> 24) - 134
+            low_exponent = exponent + (high >> 7)
+            return (
+                ldexp(1, exponent + 7)
+                + ldexp(high, -exponent)
+                + ldexp((vol >> 8) & 0xFF, low_exponent - 8)
+                + ldexp(vol & 0xFF, low_exponent - 16)
+            )
+    # 常规值的尾数补上隐含首位，指数扣除偏移 127 和尾数位数 23。
+    return ldexp(0x800000 | (vol & 0x7FFFFF), (vol >> 23) - 150)
 
 
 def get_datetime(category, buffer, pos):
-    """
-    获取日期时间
-    :param category:
-    :param buffer:
-    :param pos:
-    :return:
-    """
-    minute = 0
-    hour = 15
-
+    """分钟线使用压缩的日历和分钟数，其他周期使用 YYYYMMDD。"""
+    raw = buffer[pos:pos + 4]
     if category < 4 or category == 7 or category == 8:
-        zip_day, minutes = struct.unpack("<HH", buffer[pos: pos + 4])
-
-        month = int((zip_day % 2048) / 100)
-        year = (zip_day >> 11) + 2004
-        day = (zip_day % 2048) % 100
-
-        minute = minutes % 60
-        hour = int(minutes / 60)
+        packed, minutes = struct.unpack("<HH", raw)
+        year = (packed >> 11) + 2004
+        month, day = divmod(packed & 0x7FF, 100)
+        hour, minute = divmod(minutes, 60)
     else:
-        (zip_day,) = struct.unpack("<I", buffer[pos: pos + 4])
-
-        month = int((zip_day % 10000) / 100)
-        year = int(zip_day / 10000)
-        day = zip_day % 100
-
-    pos += 4
-
-    return year, month, day, hour, minute, pos
+        (packed,) = struct.unpack("<I", raw)
+        year, remainder = divmod(packed, 10000)
+        month, day = divmod(remainder, 100)
+        hour, minute = 15, 0
+    return year, month, day, hour, minute, pos + 4
 
 
 def get_time(buffer, pos):
@@ -159,24 +83,11 @@ def get_time(buffer, pos):
 
 
 def index_bytes(data, pos):
-    """
-    索引比特
-    :param data:
-    :param pos:
-    :return:
-    """
     return data[pos]
 
 
-# def get_security_coefficient(market, name):
-#     return SECURITY_COEFFICIENT[get_security_type(market, name)]
-
-
-# TODO 增加 get_coefficient 函数
 def get_security_coefficient(market=None, code=None):
-    security_type = get_security_type(market=market, code=code)
-    coefficient = SECURITY_COEFFICIENT[security_type]
-    return coefficient[0]
+    return SECURITY_COEFFICIENT[get_security_type(market, code)][0]
 
 
 def get_security_type(market, code):
@@ -193,7 +104,7 @@ def get_security_type(market, code):
         code = bytes(code).decode("ascii")
     else:
         code = str(code)
-    code_head = str(code)[:2]
+    code_head = code[:2]
 
     if market in ["SZ", "sz", 0]:
         if code_head in ["00", "30"]:

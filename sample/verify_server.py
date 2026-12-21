@@ -1,7 +1,6 @@
-from mootdx.server import bestip
-from mootdx.server import server
+"""测速并更新 ~/.mootdx/config.json 中的行情和财务服务器配置。"""
 
-bestip()
+if __name__ == '__main__':
+    from mootdx.server import bestip
 
-# Server(index='HQ', limit=5, console=True)
-# Server(index='EX', limit=5, console=True)
+    bestip()

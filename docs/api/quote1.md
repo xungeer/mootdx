@@ -57,7 +57,7 @@ client = Quotes.factory(
 
 ## 实时行情
 
-方法签名（省略 `self`）：`quotes(symbol=None, **kwargs)`。
+方法签名（省略 `self`）：`quotes(symbol=None, *, include_metrics=False, **kwargs)`。
 
 `symbol` 可以是六位证券代码字符串，也可以是代码列表：
 
@@ -67,6 +67,16 @@ multiple = client.quotes(symbol=['000001', '600036', '920971'])
 ```
 
 市场由代码自动推断。未传 `symbol`、列表为空或主站合法返回无数据时返回空 DataFrame；协议校验、解析或传输失败抛出 `MootdxDataException` 或底层协议异常，不再与合法空行情混淆。
+
+从 v0.14.0 起，可在同一次请求上计算派生指标。省略 `include_metrics` 时返回原有列。
+
+```python
+book = client.quotes(symbol=["600036", "000001"], include_metrics=True)
+if not book.empty:
+    print(book[["code", "change", "change_pct", "bid_total_vol", "ask_total_vol"]])
+```
+
+`change` 为 `price - last_close`，`change_pct` 为涨跌额除以 `last_close` 再乘 100，数值 1 表示 1%。昨收为零时涨跌幅为缺失值。两列挂单量分别合计买卖五档，沿用各档原始单位。某一侧不足五个有效值时，该侧合计为缺失值。
 
 ## 普通 K 线与客户端复权 {#client-adjusted-bars}
 
@@ -85,16 +95,16 @@ multiple = client.quotes(symbol=['000001', '600036', '920971'])
 
 ### `bars()` 的复权方式
 
-`bars(adjust=...)` 先请求普通 K 线，再进入旧版客户端复权流程：
+`bars(adjust=...)` 先请求普通 K 线，再按交易日匹配新浪因子：
 
 ```python
 qfq = client.bars(symbol='600036', frequency='day', offset=800, adjust='qfq')
 hfq = client.bars(symbol='600036', frequency='day', offset=800, adjust='hfq')
 ```
 
-这条兼容流程会查询通达信 `xdxr()` 并缓存到 `~/.mootdx/xdxr/`，随后还会从新浪
-获取前/后复权因子并缓存到 `~/.mootdx/caches/factor/`。因此它同时依赖通达信行情
-主站和新浪接口；复权合并、缺失值清理和去重可能使结果行数发生变化。
+前复权除以对应因子，后复权乘以对应因子。保留原始行序、时间和成交量额。
+普通股票省去额外的权息查询，部分基金仍需权息处理份额折算。因子按市场、证券和方向缓存 24 小时。
+因子不可用或未覆盖日期时抛出异常。详见[复权方式、锚点和缓存](adjustment.md)。
 
 普通 `bars()` 只支持固定周期。`10m`、`2d`、`5s` 等自定义周期应使用 `adjusted_bars()`。
 
@@ -236,7 +246,7 @@ all_stocks = client.stock_all()
 方法签名（省略 `self`）：`index(symbol, frequency=9, start=0, offset=800, **kwargs)`；
 `index_bars()` 接受相同参数。
 
-两个方法行为相同：使用普通固定周期，单批最多 800 条，更大 `offset` 自动分页并按时间合并。
+两个方法都使用普通固定周期，单批最多 800 条，更大 `offset` 自动分页并按时间合并。分页遇到空响应时沿用已取得的页，结果可能不完整，请检查行数和 `last_error`。
 
 它们没有 `market` 参数，市场仅由指数代码推断：前两位为 `00`、`88`、`99`、`89` 时使用沪市，其余使用深市。传入额外的 `market=` 不会改变请求市场，因此不要传该参数。
 
@@ -259,6 +269,8 @@ history = client.minutes(symbol='000001', date='20171010')
 方法签名（省略 `self`）：`minutes(symbol, date='20191023', **kwargs)`。
 
 `date` 使用 `YYYYMMDD` 字符串或整数。市场从 `symbol` 推断；不属于 0、1、2 时抛出 `MootdxValidationException`。无数据返回空 DataFrame，请求失败抛出 `MootdxDataException`。该协议只返回按顺序排列的价格和成交量，没有每条记录的真实时间戳，因此元数据标记 `fact_table_eligible=False`；分钟事实表应使用 `bars(frequency='1m')`。
+
+历史分时响应头的四字节保留为未公开字段。除息日样本对应除息参考价，可能与前一交易日的原始收盘价不同。
 
 ## 分笔成交
 
@@ -311,15 +323,17 @@ all_sections = client.F10(symbol='000001')
 data = client.xdxr(symbol='600036')
 ```
 
-返回除权除息信息 DataFrame；无数据为空 DataFrame。
+返回权息事件表。合法零条返回空 DataFrame，底层请求失败返回 `None` 时抛出 `MootdxDataException`。不要把失败当成无事件。取得同一证券的原始日线后可用[本地事件复权](adjustment.md)。
 
 ### `finance()`
 
 ```python
 data = client.finance(symbol='600300')
+summary = client.finance(symbol='600300', fields=['zongzichan', 'jinglirun'])
 ```
 
-返回单只证券的一行财务摘要 DataFrame，包含 `market`、`code`、股本、资产、负债、利润等协议字段。
+单只证券默认返回一行完整的财务摘要。第二个示例仅保留 `market`、`code`、`zongzichan`、`jinglirun`。
+与 v0.13.1 相比，金额和基本每股收益的换算已修正，详见[在线财务字段和升级说明](fields.md#finance-summary)。
 
 ### `finances()`
 
@@ -327,10 +341,16 @@ data = client.finance(symbol='600300')
 data = client.finances(
     symbol=['000001', '600300', '920971'],
     batch_size=80,
+    fields=['updated_date', 'zongguben', 'jinglirun'],
 )
 ```
 
-方法签名（省略 `self`）：`finances(symbol=None, batch_size=80, **kwargs)`。
+单只和批量查询均支持仅限关键字的 `fields`。默认值 `None` 返回全部字段。
+选列时传入非空列表或元组，使用[在线摘要列名](fields.md#finance-summary)。
+`market` 和 `code` 固定在前，其余列按首次指定的顺序返回。非法列名或参数类型会抛出
+`MootdxValidationException`。
+
+选列只影响本地保留的数据和建表开销。主站仍按原请求返回完整记录，每批校验通过后才选列。
 
 - `symbol` 必须是代码 `list`；空值返回空 DataFrame，字符串等其他类型抛出 `MootdxValidationException`。
 - `batch_size` 必须是 1～80 的整数，布尔值不被接受。

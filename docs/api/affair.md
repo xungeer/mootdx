@@ -1,98 +1,74 @@
-# 历史财务文件：`Affair`
+# 历史财务文件 `Affair`
 
-`Affair` 用于查询、下载和解析通达信专业财务文件。它与在线行情中的
-`StdQuotes.finance()` / `finances()` 不同：前者处理按报告期发布的 `gpcw*.zip`
-历史文件，后者查询行情主站提供的单只或批量财务快照。
+按报告期查询多家公司的专业财务数据，用 `Affair` 读取通达信的 `gpcw*.zip` 文件。
+只需一只或一批证券的最新财务摘要时，用[行情接口 `finance()` 和 `finances()`](quote1.md#finance)。
+两类数据的字段和单位各有约定，详见[财务字段对照](fields.md)。
 
-财务文件字段参见[财务字段对照](fields.md)。
-
-## 推荐流程
+## 读取一个报告期
 
 ```python
 from mootdx.affair import Affair
 
-# 1. 查询远程文件清单
-files = Affair.files()
-
-# 2. 下载一个文件
-Affair.fetch(downdir='output', filename='gpcw20231231.zip')
-
-# 3. 解析为 DataFrame
 data = Affair.parse(downdir='output', filename='gpcw20231231.zip')
+if data is not None:
+    print(data.head())
 ```
 
-这些操作都可能连接财务数据主站；服务端可用性和可下载的报告期以 `Affair.files()`
-的实时结果为准。
+本地已有文件时，`parse()` 直接读取，不访问主站，也不核对远程清单。
+本地缺少文件时，它会尝试下载指定文件，再读取下载结果。需要更新已有文件时，请用
+[`fetch()`](#download-files)。
+
+- 文件名要带扩展名，支持根目录中含有 `.dat` 文件的 `.zip` 和已解压的 `.dat`。
+- 省略文件名或下载后仍找不到文件时，返回 `None`。连接或解析过程中抛出的异常会传给调用方。
+- 有记录时，返回以证券代码 `code` 为索引的 pandas DataFrame。第一列 `report_date` 是整数报告期，
+  例如 `20231231`。其余列默认使用中文字段名。空报告返回空表。
+
+需要按字段编号取值时，传入 `header='raw'`。编号从 `col1` 开始，保留文件中的字段顺序。
+旧文件字段数少于中文字段表时，默认表头会触发 `ValueError`，可改用编号读取。
+
+```python
+raw = Affair.parse(downdir='output', filename='gpcw20231231.zip', header='raw')
+if raw is not None and not raw.empty:
+    print(raw[['report_date', 'col1', 'col2']].head())
+```
 
 ## 查询文件清单
 
 ```python
 files = Affair.files()
+for item in files or []:
+    print(item['filename'], item['hash'], item['filesize'])
 ```
 
-返回值是字典列表，每项包含：
+`files()` 从主站获取当前可下载的报告期。清单是字典列表，空响应返回 `None`。
 
 | 字段 | 含义 |
 | --- | --- |
 | `filename` | 文件名，例如 `gpcw20231231.zip` |
 | `hash` | 服务端提供的 MD5 值 |
-| `filesize` | 文件大小（字节） |
+| `filesize` | 文件大小，单位为字节 |
 
-## 下载文件
+## 下载与更新 {#download-files}
 
-### 下载一个文件
+指定文件名时，`fetch()` 会下载并覆盖同名文件。目标目录不存在时自动创建，下载成功后返回 `True`。
 
 ```python
-ok = Affair.fetch(
-    downdir='output',
-    filename='gpcw20231231.zip',
-)
+ok = Affair.fetch(downdir='output', filename='gpcw20231231.zip')
 ```
 
-指定 `filename` 时，下载成功后返回 `True`。`downdir` 不存在时会自动创建。
-
-### 同步全部文件
+省略文件名时，`fetch()` 会先查询清单，分块计算本地文件的 MD5，只下载缺失或校验值不同的文件。
+全量同步可能占用较多磁盘空间。调用结束后返回 `None`，确认结果时请检查目标目录和文件校验值。
 
 ```python
 Affair.fetch(downdir='output')
 ```
 
-不传 `filename` 时会根据远程清单异步同步全部文件：本地文件 MD5 与清单一致时跳过，
-否则重新下载。该调用完成后返回 `None`，应通过目标目录或后续解析确认结果。
-
-## 解析文件
-
-```python
-data = Affair.parse(
-    downdir='output',
-    filename='gpcw20231231.zip',
-)
-```
-
-- `filename` 必填；省略时记录错误并返回 `None`。
-- 文件在本地不存在时，`parse()` 会先尝试下载，所以它不保证是纯本地操作。
-- 当前实现要求真实文件名带 `.zip` 或 `.dat` 扩展名，不会自动猜测扩展名。
-- 返回值是以证券代码 `code` 为索引的 DataFrame；默认使用中文字段名。
-
-如果需要原始编号列名，可传入非 `zh` 的 `header`：
-
-```python
-raw = Affair.parse(
-    downdir='output',
-    filename='gpcw20231231.zip',
-    header='raw',
-)
-# report_date, col1, col2, ...
-```
-
 ## 保存解析结果
 
-保存是 pandas 的职责：
-
 ```python
-data.to_csv('gpcw20231231.csv')
-data.to_excel('gpcw20231231.xlsx')
+if data is not None:
+    data.to_csv('gpcw20231231.csv')
 ```
 
-Excel 输出需要环境中存在 pandas 对应的写入引擎。命令行下载和解析方式参见
-[财务文件命令](../cli/affair.md)。
+安装了 pandas 支持的 Excel 写入引擎时，也可以使用 `data.to_excel('gpcw20231231.xlsx')`。
+命令行用法参见[财务文件命令](../cli/affair.md)。

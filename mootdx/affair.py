@@ -1,11 +1,10 @@
 import asyncio
-import hashlib
 from functools import partial
 from pathlib import Path
 
 from mootdx.financial import financial
 from mootdx.logger import logger
-from mootdx.utils import TqdmUpTo
+from mootdx.utils import TqdmUpTo, _file_md5
 
 
 def download(downdir, filename):
@@ -34,16 +33,14 @@ async def fetch_file(downdir, file_obj):
     filepath = Path(downdir) / file_obj['filename']
 
     # 判断文件是否存在, 验证文件名和哈希值
-    if filepath.exists() and file_obj['hash'] == hashlib.md5(open(filepath, 'rb').read()).hexdigest():
+    if filepath.exists() and file_obj['hash'] == _file_md5(filepath):
         logger.warning(f'文件已经存在: {filepath}')
         return None
 
-    result = await asyncio.get_event_loop().run_in_executor(
+    return await asyncio.get_event_loop().run_in_executor(
         None,
         partial(financial.Financial().fetch_only, report_hook=None, filename=file_obj['filename'], downdir=downdir),
     )
-
-    return result
 
 
 class Affair(object):
@@ -62,14 +59,12 @@ class Affair(object):
             return None
 
         filepath = Path(downdir) / filename
-        filepath.exists() or Affair.fetch(downdir, filename)
-
-        if Path(filepath).exists():
-            return financial.FinancialReader().to_data(filepath, **kwargs)
-
-        logger.warning(f'文件不存在：{filename}')
-
-        return None
+        if not filepath.exists():
+            Affair.fetch(downdir, filename)
+            if not filepath.exists():
+                logger.warning(f'文件不存在：{filename}')
+                return None
+        return financial.FinancialReader.to_data(filepath, **kwargs)
 
     @staticmethod
     def files():
@@ -79,10 +74,7 @@ class Affair(object):
         :return:
         """
 
-        history = financial.FinancialList()
-        results = history.fetch_and_parse()
-
-        return results
+        return financial.FinancialList().fetch_and_parse()
 
     @staticmethod
     def fetch(downdir: str = None, filename: str = None):  # noqa
@@ -94,8 +86,6 @@ class Affair(object):
         :return:
         """
 
-        history = financial.FinancialList()
-        crawler = financial.Financial()
         downdir = downdir or '.'  # noqa
 
         if not Path(downdir).is_dir():
@@ -105,16 +95,8 @@ class Affair(object):
         if filename:
             logger.debug(f'下载文件 {filename}.')
 
-            with TqdmUpTo(unit='B', unit_scale=True, miniters=1, ascii=True) as t:
-                crawler.fetch_only(report_hook=t.update_to, filename=filename, downdir=downdir)
+            return download(downdir, filename)
 
-            return True
-
-        tasks = []
         event = asyncio.get_event_loop()
-
-        for x in history.fetch_and_parse():
-            task = event.create_task(fetch_file(file_obj=x, downdir=downdir))
-            tasks.append(task)
-
+        tasks = [event.create_task(fetch_file(downdir, item)) for item in Affair.files()]
         event.run_until_complete(asyncio.wait(tasks))

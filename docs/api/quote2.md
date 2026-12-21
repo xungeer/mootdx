@@ -158,6 +158,8 @@ history = client.minutes(symbol='47#IFL0', date=20170810)
 - `offset`：期望条数。
 
 扩展主站单次通常最多返回 700 条。`offset > 700` 时，Mootdx 按 700 条自动分页，并把较早批次放在前面，使最终结果按时间从旧到新排列。
+完整页之后还有数据要取时等待 0.3 秒。空页或短页会停止翻页并保留已取得的记录，不能仅凭结果非空判断历史完整。
+整个调用返回空表或发生异常时会触发[扩展行情重试](connection.md)，最多尝试三次。
 
 ```python
 from mootdx.consts import KLINE_RI_K

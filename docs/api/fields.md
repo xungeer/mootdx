@@ -1,4 +1,51 @@
-# 历史财务字段对照
+# 财务字段对照
+
+## 在线财务摘要 {#finance-summary}
+
+`finance()` 和 `finances()` 读取主站的最新摘要（命令 `0x0010`）。资产负债表项目为期末值，
+利润表和现金流量表项目为年初至报告期末累计值。以三季报为例，`jinglirun` 对应前三季度归母净利润。
+需要指定报告期或回溯历史数据时，请用[历史财务文件](affair.md)。
+
+**从 v0.13.1 升级时请检查下游换算。** 下表的金额字段原值以千元计，现乘 1,000 返回元。
+旧版乘 10,000，金额会放大 10 倍。`zhigonggu` 现直接返回每股收益原值，旧版会放大 10,000 倍。
+两个改动同时适用于高层表格和低层单只、批量接口。以前自行除过相应倍数的程序需要移除补偿。
+字段名沿用旧版，部分名称与实测含义不同。不要把换算规则套用到下方的历史财务文件。
+
+| 在线列名 | 样本对应内容 | 返回单位 |
+| --- | --- | --- |
+| `market`、`code` | 市场编号、证券代码 | 整数、字符串 |
+| `province`、`industry` | 地区、行业编号 | 原值 |
+| `updated_date`、`ipo_date` | 更新日、上市日。更新日不能充当报告期末 | 日期整数 |
+| `liutongguben`、`zongguben`、`bgu`、`hgu` | 流通股本、总股本、B 股、H 股 | 股，沿用原值 × 10,000 |
+| `gudongrenshu` | 股东户数 | 户 |
+| `zhigonggu`、`meigujingzichan` | 基本每股收益、每股净资产 | 元/股 |
+| `zongzichan`、`liudongzichan`、`gudingzichan`、`wuxingzichan` | 总资产、流动资产、固定资产、无形资产 | 元 |
+| `yingshouzhangkuan`、`cunhuo`、`liudongfuzhai` | 应收账款、存货、流动负债 | 元 |
+| `jingzichan`、`changqifuzhai` | 归母权益、少数股东权益 | 元 |
+| `zibengongjijin`、`weifenpeilirun` | 资本公积、未分配利润 | 元 |
+| `zhuyingshouru`、`zhuyinglirun` | 营业收入、营业成本（银行样本为营业支出） | 元 |
+| `yingyelirun`、`touzishouyu`、`lirunzonghe` | 营业利润、投资收益、利润总额 | 元 |
+| `shuihoulirun`、`jinglirun` | 合并净利润、归母净利润 | 元 |
+| `faqirenfarengu`、`farengu` | 上年同期归母净利润、上年同期营业收入 | 元 |
+| `jingyingxianjinliu`、`zongxianjinliu` | 经营现金流量净额、经营与投资及筹资现金流量净额之和（样本未含汇率影响） | 元 |
+| `guojiagu`、`baoliu2` | 含义未确认，不据此推断国家股数或报告期 | 沿用原有输出，前者原值 × 10,000，后者原值 |
+
+### 换算核对
+
+[ELTDX 方法参考](https://github.com/electkismet/eltdx/blob/main/docs/METHOD_REFERENCE.md)提示了财务金额的千元口径。这里按 Mootdx 的原始报文逐项对照公司披露，未确认的字段保留旧换算。
+
+下表按 2026 年三季报对照沪、深、京样本。主站报文含单精度浮点数，服务端也可能先行取整，
+结果与公告存在尾差。不同年代的历史报文、其他品种和不同数据布局需另行核实。
+
+| 披露与项目 | 主站原值（约） | 换算后（约） | 合并报表披露 |
+| --- | ---: | ---: | ---: |
+| [贵州茅台](https://static.cninfo.com.cn/finalpage/2026-10-31/1225649896.PDF) 总资产 | 318,304,896 | 318,304,896,000 元 | 318,304,891,882.72 元 |
+| [宁德时代](https://static.cninfo.com.cn/finalpage/2026-10-21/1225613175.PDF) 前三季度归母净利润 | 64,530,064 | 64,530,064,000 元 | 64,530,063 千元 |
+| [招商银行](https://static.cninfo.com.cn/finalpage/2026-10-31/1225649239.PDF) 上年同期营业收入 | 251,420,000 | 251,420,000,000 元 | 251,420 百万元 |
+| [平安银行](https://static.cninfo.com.cn/finalpage/2026-10-24/1225621667.PDF) 前三季度基本每股收益 | 1.94 | 1.94 元/股 | 1.94 元/股 |
+| [诺思兰德](https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12671753&stockid=920047) 前三季度归母净利润 | -45,906.699 | -45,906,699 元 | -45,906,719.28 元 |
+
+## 历史财务文件
 
 `Affair.parse()` 默认返回以 `code` 为索引的 DataFrame：第一列是 `report_date`，
 后续字段使用 `mootdx.financial.columns.columns` 中的中文名称。下方 `FINVALUE`

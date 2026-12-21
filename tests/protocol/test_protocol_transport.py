@@ -202,3 +202,34 @@ def test_legacy_decoders_are_not_misclassified_as_bad_user_parameters(cause):
     assert raised.value.original_exception is cause
     assert raised.value.__cause__ is cause
     assert raised.value.response_length == len(b"wire data")
+
+
+@pytest.mark.parametrize('size,positions', [(5, [0, 3]), (0, [0, 3, 5]), (8, [0, 3, 5, 5, 5])])
+def test_report_chunks_have_no_zero_prefix_and_keep_stop_conditions(size, positions):
+    from mootdx.protocol import TdxHq_API
+
+    api = TdxHq_API()
+    calls, progress = [], []
+    parts = iter([b'abc', b'de'])
+
+    def read(name, offset):
+        calls.append(offset)
+        data = next(parts, b'')
+        return {'chunksize': len(data), 'chunkdata': data}
+
+    api.get_report_file = read
+    output = api.get_report_file_by_size('report.dat', size, lambda *args: progress.append(args))
+    assert isinstance(output, bytearray) and output == b'abcde'
+    assert calls == positions
+    assert progress == [(3, size), (5, size)]
+
+
+def test_invalid_report_size_is_rejected_before_network_access():
+    from mootdx.protocol import TdxHq_API
+
+    api = TdxHq_API()
+    api.get_report_file = lambda *args: pytest.fail('invalid size must not send a request')
+    with pytest.raises(ValueError):
+        api.get_report_file_by_size('report.dat', -1)
+    with pytest.raises(TypeError):
+        api.get_report_file_by_size('report.dat', 1.5)

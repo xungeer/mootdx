@@ -112,7 +112,7 @@ MARKET_BJ  # 2，北京证券交易所
 
 `bars()`、`adjusted_bars()` 和 `minutes()` 会在 `DataFrame.attrs['mootdx']` 中附加请求
 和来源元数据，包括市场、证券、协议类别、请求/返回数量、复权模式、服务器、UTC
-采集时间、时区、成交量语义及 `fact_table_eligible`。类别 4、服务端复权价格、旧版
+采集时间、时区、成交量语义及 `fact_table_eligible`。类别 4、服务端复权价格、
 客户端复权、无真实逐条时间戳的分时/逐笔会标记为不可直接进入事实表。这些属性不会
 改变列结构，但在 `concat`、CSV 或 Parquet
 转换中可能丢失；需要审计追踪的应用必须把它们持久化为批次字段。
@@ -129,7 +129,7 @@ MARKET_BJ  # 2，北京证券交易所
 
 - 所有 `Quotes` 接口都需要网络。
 - 显式传入 `server` 且 `bestip=False` 时，连接不读取、扫描或改写 BESTIP 配置。省略服务器时仍使用原有配置发现流程：配置缺失或 JSON 损坏可能触发测速和写入；`bestip=True` 仍是显式测速入口。
-- `Reader.daily(..., adjust='qfq'/'hfq')` 虽然读取本地 K 线，但客户端复权还会查询通达信除权除息数据和新浪复权因子，并分别缓存到 `~/.mootdx/xdxr/` 与 `~/.mootdx/caches/factor/`。
+- `Reader.daily(..., adjust='qfq'/'hfq')` 虽然读取本地 K 线，但因子缓存未命中时会访问新浪，部分基金还会查询通达信权息。详见[复权的数据来源和缓存](adjustment.md)。
 - `Affair.fetch()` 会创建下载目录并写入文件；`Affair.parse()` 在目标文件不存在时会尝试下载。
 - `StdQuotes.block()` 的参数虽然名为 `tofile`，实际表示服务器上的板块文件名；该方法只下载到内存并解析，不写本地同名文件。
 
@@ -141,6 +141,7 @@ MARKET_BJ  # 2，北京证券交易所
 - `mootdx.reader.Reader`
 - `mootdx.affair.Affair`
 - `mootdx.consts`
+- `mootdx.adjustment.adjustment_factors` 和 `local_adjusted_bars` 只用传入的数据计算
 - `mootdx.adjusted` 中明确导出的周期与复权辅助函数
 - `mootdx.protocol.__all__` 中列出的低层客户端、异常和自定义解析扩展点
 

@@ -15,149 +15,79 @@ BlockReader_TYPE_FLAT = 0
 BlockReader_TYPE_GROUP = 1
 
 
-class BlockReader(BaseReader):
-    def get_df(self, name, result_type=BlockReader_TYPE_FLAT):
-        """
-        转换 pd.DataFrame
-        :param name:
-        :param result_type:
-        :return:
-        """
-
-        result = self.get_data(name, result_type)
-
-        return pd.DataFrame(result)
+class _BlockReader(BaseReader):
+    """板块文件和自定义板块共用输出格式，仅逐行接口需要构造有序字典。"""
 
     @staticmethod
-    def get_data(name, result_type=BlockReader_TYPE_FLAT):
-        """
-        解析数据
-        :param name:
-        :param result_type:
-        :return:
-        """
+    def _columns(result_type):
+        if result_type == BlockReader_TYPE_GROUP:
+            return ("blockname", "block_type", "stock_count", "code_list")
+        return ("blockname", "block_type", "code_index", "code")
+
+    def get_df(self, name, result_type=BlockReader_TYPE_FLAT):
+        rows = list(self._rows(name, result_type))
+        return pd.DataFrame(rows, columns=self._columns(result_type) if rows else None)
+
+    @classmethod
+    def get_data(cls, name, result_type=BlockReader_TYPE_FLAT):
+        name_col, type_col, index_col, code_col = cls._columns(result_type)
         result = []
-
-        data = (type(name) is bytearray) and name or Path(name).read_bytes()
-
-        pos = 384
-
-        (num,) = struct.unpack("<H", data[pos : pos + 2])
-
-        pos += 2
-
-        for i in range(num):
-            block_name_raw = data[pos : pos + 9]
-
-            pos += 9
-
-            block_name = block_name_raw.decode("gbk", "ignore").rstrip("\x00")
-            stock_count, block_type = struct.unpack("<HH", data[pos : pos + 4])
-
-            pos += 4
-
-            block_stock_begin = pos
-            codes = []
-
-            for code_index in range(stock_count):
-                one_code = data[pos : pos + 7].decode("utf-8", "ignore").rstrip("\x00")
-
-                pos += 7
-
-                if result_type == BlockReader_TYPE_FLAT:
-                    result.append(
-                        OrderedDict(
-                            [
-                                ("blockname", block_name),  # noqa
-                                ("block_type", block_type),
-                                ("code_index", code_index),
-                                ("code", one_code),
-                            ]
-                        )
-                    )
-                elif result_type == BlockReader_TYPE_GROUP:
-                    codes.append(one_code)
-
-            if result_type == BlockReader_TYPE_GROUP:
-                result.append(
-                    OrderedDict(
-                        [
-                            ("blockname", block_name),
-                            ("block_type", block_type),
-                            ("stock_count", stock_count),
-                            ("code_list", ",".join(codes)),
-                        ]
-                    )
-                )  # noqa
-
-            pos = block_stock_begin + 2800
-
+        for fields in cls._rows(name, result_type):
+            row = OrderedDict()
+            row[name_col], row[type_col], row[index_col], row[code_col] = fields
+            result.append(row)
         return result
 
 
-class CustomerBlockReader(BaseReader):
-    """
-    读取通达信备份的自定义板块文件夹，返回格式与通达信板块一致，在广发证券客户端上测试通过，其它未测试
-    """
-
-    def get_df(self, name, result_type=BlockReader_TYPE_FLAT):
-        """
-        转换 pd.DataFrame
-        :param name:
-        :param result_type:
-        :return:
-        """
-        result = self.get_data(name, result_type)
-        return pd.DataFrame(result)
+class BlockReader(_BlockReader):
+    """第 384 字节偏移处记录板块数量，随后每块为 13 字节元数据和 400 个代码槽。"""
 
     @staticmethod
-    def get_data(name, result_type=BlockReader_TYPE_FLAT):
-        """
-        解析数据
-        :param name:
-        :param result_type:
-        :return:
-        """
+    def _rows(name, result_type):
+        data = name if type(name) is bytearray and name else Path(name).read_bytes()
+        (num,) = struct.unpack("<H", data[384:386])
+        pos = 386
+        for _ in range(num):
+            block_name = data[pos : pos + 9].decode("gbk", "ignore").rstrip("\x00")
+            count, block_type = struct.unpack("<HH", data[pos + 9 : pos + 13])
+            pos += 13
+            # 短记录仍保留声明的成分数，缺失的代码按空串处理。
+            payload = data[pos : pos + 7 * count].ljust(7 * count, b"\x00")
+            codes = [code.decode("utf-8", "ignore").rstrip("\x00") for code, in struct.iter_unpack("<7s", payload)]
+            if result_type == BlockReader_TYPE_GROUP:
+                yield block_name, block_type, count, ",".join(codes)
+            elif result_type == BlockReader_TYPE_FLAT:
+                for index, code in enumerate(codes):
+                    yield block_name, block_type, index, code
+            pos += 2800
+
+
+class CustomerBlockReader(_BlockReader):
+    """读取自定义板块目录中的 blocknew.cfg 及其各个 .blk 文件。"""
+
+    @staticmethod
+    def _rows(name, result_type):
         if not Path(name).is_dir():
             raise Exception("not a directory")
 
-        block_file = "/".join([name, "blocknew.cfg"])  # noqa
-
-        if not Path(block_file).exists():
+        block_file = Path("/".join([name, "blocknew.cfg"]))
+        if not block_file.exists():
             raise Exception("file not exists")
 
-        block_data = open(block_file, "rb").read()
-
-        pos = 0
-        result = []
-
-        while pos < len(block_data):
-            n1 = block_data[pos : pos + 50].decode("gbk", "ignore").rstrip("\x00")
-            n2 = block_data[pos + 50 : pos + 120].decode("gbk", "ignore").rstrip("\x00")
-
-            pos = pos + 120
-
-            n1 = n1.split("\x00")[0]
-            n2 = n2.split("\x00")[0]
-            bf = "/".join([name, n2 + ".blk"])
-
-            if not Path(bf).exists():
+        data = block_file.read_bytes()
+        for pos in range(0, len(data), 120):
+            block_name = data[pos : pos + 50].decode("gbk", "ignore").split("\x00", 1)[0]
+            block_type = data[pos + 50 : pos + 120].decode("gbk", "ignore").split("\x00", 1)[0]
+            path = Path("/".join([name, block_type + ".blk"]))
+            if not path.exists():
                 raise Exception("file not exists")
 
-            codes = open(bf).read().splitlines()
-
+            codes = path.read_text().splitlines()
+            # 自定义板块每行首字符是市场编号，空行仍占据原始行号。
             if result_type == BlockReader_TYPE_FLAT:
                 for index, code in enumerate(codes):
-                    code and result.append(
-                        OrderedDict([("blockname", n1), ("block_type", n2), ("code_index", index), ("code", code[1:])])
-                    )  # noqa
-
-            if result_type == BlockReader_TYPE_GROUP:
-                cc = [c[1:] for c in codes if c != ""]
-                result.append(
-                    OrderedDict(
-                        [("blockname", n1), ("block_type", n2), ("stock_count", len(cc)), ("code_list", ",".join(cc))]
-                    )
-                )  # noqa
-
-        return result
+                    if code:
+                        yield block_name, block_type, index, code[1:]
+            elif result_type == BlockReader_TYPE_GROUP:
+                values = [code[1:] for code in codes if code]
+                yield block_name, block_type, len(values), ",".join(values)

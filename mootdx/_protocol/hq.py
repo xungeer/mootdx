@@ -2,8 +2,7 @@
 import hashlib
 import secrets
 import warnings
-
-import pandas as pd
+from operator import index
 
 from mootdx._protocol.base_socket_client import BaseSocketClient
 from mootdx._protocol.base_socket_client import last_ack_time
@@ -380,7 +379,11 @@ class TdxHq_API(BaseSocketClient):  # noqa
         :param filename the filename to download
         :param filesize the file_size to download , if you do not know the actually file_size, leave this value 0
         """
-        file_content = bytearray(filesize)
+        # filesize 只决定请求何时停止。预填零会在真实内容之前多出一整份文件。
+        filesize = index(filesize)
+        if filesize < 0:
+            raise ValueError('negative count')
+        file_content = bytearray()
         get_zero_length_package_times = 0
         current_downloaded_size = 0
 
@@ -411,6 +414,7 @@ class TdxHq_API(BaseSocketClient):  # noqa
         :param end_date:
         :return:
         """
+        import pandas as pd
 
         # 具体详情参见 https://github.com/rainx/pytdx/issues/5
         # 具体详情参见 https://github.com/rainx/pytdx/issues/21

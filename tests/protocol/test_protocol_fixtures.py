@@ -1,6 +1,7 @@
 """Offline replay of real parser inputs; no public server is needed."""
 import json
 import struct
+from collections import OrderedDict
 from pathlib import Path
 
 import pytest
@@ -191,6 +192,12 @@ def wire_parser(event):
 def test_independent_three_market_and_etf_values_match_baseline(event):
     result = wire_parser(event).parseResponse(bytes.fromhex(event['parser_input_hex']))
     assert json_normalize(result) == expected_rows(event)
+    if event['parser'] != 'GetXdXrInfo':
+        for actual, expected in zip(result, event['decoded']):
+            assert isinstance(actual, OrderedDict)
+            assert list(actual) == list(expected)
+            if event['parser'] == 'GetSecurityQuotesCmd':
+                assert actual['reversed_bytes4'] == tuple(expected['reversed_bytes4'])
 
 
 def test_real_empty_corporate_actions_require_the_record_count_header():

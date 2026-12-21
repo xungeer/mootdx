@@ -1,33 +1,58 @@
-import logging
-
 import pandas as pd
 
+from mootdx.adjustment import _dates
+from mootdx.utils.factor import _direction
 from mootdx.utils.factor import fq_factor
 
-logger = logging.getLogger(__name__)
+_OHLC = ('open', 'high', 'low', 'close')
+
+
+def _days(frame):
+    # 兼容历史调用方以日期字符串作为索引的表。
+    if (not isinstance(frame.index, pd.DatetimeIndex) and not pd.api.types.is_numeric_dtype(frame.index.dtype)
+            and not {'datetime', 'date', 'year'}.intersection(frame.columns)):
+        frame = frame.set_axis(pd.DatetimeIndex(frame.index))
+    return _dates(frame)
+
+
+def _adjust_prices(raw, values, method):
+    result = raw.copy()
+    for col in _OHLC:
+        result[col] = raw[col] / values if method == 'qfq' else raw[col] * values
+    return result
+
+
+def _apply_factor(raw, factors, method):
+    # Sina d is the first effective day, even when it precedes the first requested bar.
+    if factors.empty or 'factor' not in factors:
+        raise ValueError(f'sina {method} factor not available')
+    aligned = factors.astype(float).sort_index().reindex(_days(raw), method='ffill')
+    if aligned.isna().to_numpy().any():
+        raise ValueError(f'sina {method} factor does not cover the requested dates')
+    values = aligned['factor'].to_numpy()
+    if 'cash' in aligned:
+        # 已校验价格与份额乘数均为 1，前复权扣除后续分红，后复权加回累计分红。
+        cash = aligned['cash'].to_numpy()
+        offset = -cash if method == 'qfq' else cash
+        result = raw.copy()
+        for col in _OHLC:
+            result[col] = raw[col] + offset
+    else:
+        result = _adjust_prices(raw, values, method)
+    result['factor'] = values
+    result.attrs['mootdx'] = dict(
+        raw.attrs.get('mootdx', {}), adjustment_basis='client_legacy', adjust_mode=method,
+        fact_table_eligible=False, point_in_time=False,
+    )
+    return result
 
 
 def factor_reversion(symbol: str, method: str = 'qfq', raw: pd.DataFrame = None) -> pd.DataFrame:
-    factor = fq_factor(symbol, method)
-
-    if not factor.empty:
-        factor = factor.sort_index(ascending=True)
-        raw = raw.sort_index(ascending=True)
-
-        data = pd.concat([raw, factor.loc[raw.index[0]: raw.index[-1], ['factor']]], axis=1)
-        if method == 'qfq':
-            data.factor = data.factor.bfill()
-        else:
-            data.factor = data.factor.ffill()
-        data.factor = data.factor.fillna(1.0, axis=0)
-        data.factor = data.factor.astype(float)
-
-        for col in ['open', 'high', 'low', 'close', ]:
-            data[col] = data[col] * data['factor']
-
-        return data
-
-    return raw
+    """按生效日复权 OHLC，保留原始 factor 列。基金现金分红另按对应方向加减。"""
+    if raw is None or raw.empty:
+        return raw
+    method = _direction(method)
+    return _apply_factor(raw, fq_factor(symbol, method), method)
 
 
 def _reversion(bfq_data, xdxr_data, type_):
@@ -88,120 +113,47 @@ def _reversion(bfq_data, xdxr_data, type_):
 
 
 def etf_reversion(data, xdxr, adjust='01'):
-    if len(xdxr) <= 0:
+    """Apply category 11 splits to existing bars, including multiple splits per window."""
+    if data.empty or xdxr is None or xdxr.empty:
+        return data
+    events = xdxr.loc[xdxr['category'] == 11]
+    if events.empty:
         return data
 
-    xdxr = xdxr.query('category==11')
-
-    if len(xdxr) <= 0:
+    days = _days(data)
+    ratios = events['suogu'].astype(float).set_axis(_days(events))
+    ratios = ratios.loc[(ratios.index >= days.min()) & (ratios.index <= days.max())]
+    if ratios.empty:
         return data
+    if not ((ratios > 0) & (ratios < float('inf'))).all():
+        raise ValueError('invalid ETF split ratio')
 
-    data['date'] = pd.to_datetime(data[['year', 'month', 'day']], utc=False)
+    cumulative = ratios.groupby(level=0).prod().cumprod()
+    effective = cumulative.reindex(days, method='ffill', fill_value=1.).to_numpy()
+    method = _direction(adjust)
+    # The split is already reflected in the bar on its effective day.
+    values = cumulative.iloc[-1] / effective if method == 'qfq' else effective
+    return _adjust_prices(data, values, method)
 
-    data = data.set_index(['date'])
-    data = pd.concat([data, xdxr.loc[data.index[0]: data.index[-1], ['suogu', 'category']]], axis=1)
 
-    if adjust.lower() in ['01', 'qfq']:
-        # 前复权向前移动一天
-        # 向前传播
-        data['suogu'] = data['suogu'].bfill()
-        data['suogu'] = data['suogu'].fillna(1)
-        data['suogu'] = data['suogu'].shift(-1)
-
-        for col in ['open', 'high', 'low', 'close']:
-            data[col] = data[col] / data['suogu']
-
-    if adjust.lower() in ['02', 'hfq']:
-        data['suogu'] = data['suogu'].ffill()
-        data['suogu'] = data['suogu'].fillna(1)
-
-        for col in ['open', 'high', 'low', 'close']:
-            data[col] = data[col] * data['suogu']
-
-    data = data.drop(['suogu', 'category'], axis=1, errors='ignore')
-    data = data.set_index(['datetime'])
-
-    return data
+def _fund_code(symbol):
+    code = symbol[2:] if symbol[:2].lower() in ('sh', 'sz', 'bj') else symbol
+    return code if code.startswith(('15', '16', '50', '51')) else None
 
 
 def reversion(symbol, stock_data, xdxr, type_='01'):
-    def _fetch_xdxr(collections=None):
-        """获取股票除权信息数据"""
-        columns = [
-            'category',
-            'category_meaning',
-            'date',
-            'fenhong',
-            'fenshu',
-            'liquidity_after',
-            'liquidity_before',
-            'name',
-            'peigu',
-            'peigujia',
-            'shares_after',
-            'shares_before',
-            'songzhuangu',
-            'suogu',
-            'xingquanjia',
-        ]
-
-        try:
-            data = collections
-
-            if len(data) <= 0:
-                return data
-
-            if 'date' not in data.columns:
-                data['date'] = pd.to_datetime(data[['year', 'month', 'day']], utc=False)
-                data = data.set_index(['date'])
-
-            # data = data.drop(['year', 'month', 'day', ], axis=1)
-            # data = pd.DataFrame([item for item in collections.find({"code": symbol})]).drop(["_id"], axis=1)
-            # data = collections
-            # data["date"] = pd.to_datetime(data["date"], utc=False)
-            # data["date"] = pd.to_datetime(xdxr[["year", "month", "day"]], utc=False)
-            # return data.set_index(["date", "code"], drop=False)
-            return data
-        except Exception as ex:
-            logger.error(ex)
-            return pd.DataFrame(data=[], columns=columns)
-
-    # '股票 日线/分钟线 动态复权接口'
-    # if isinstance(stock_data.index, pd.MultiIndex):
-    #     symbol = stock_data.index.remove_unused_levels().levels[1][0]
-    # else:
-    #     symbol = stock_data["code"][0]
-    # symbol = ''
-    # symbol = (
-    #     stock_data.index.remove_unused_levels().levels[1][0]
-    #     if isinstance(stock_data.index, pd.MultiIndex)
-    #     else stock_data["code"][0]
-    # )
-
-    if symbol[:2] in ['15', '16', '50', '51']:
-        stock_data = etf_reversion(data=stock_data, xdxr=_fetch_xdxr(xdxr), adjust=type_)
-
+    if xdxr is not None and _fund_code(symbol):
+        stock_data = etf_reversion(stock_data, xdxr, type_)
     return factor_reversion(symbol=symbol, raw=stock_data, method=type_)
-    # return _reversion(bfq_data=stock_data, xdxr_data=_fetch_xdxr(xdxr), type_=type_)
 
 
-# 算法一样
 def baoli_qfq(df, xdxr):
-    peigu = xdxr['peigu']  # 配股
-    fenhong = xdxr['fenhong']  # 分红
-    peigujia = xdxr['peigujia']  # 配股价
-    songzhuangu = xdxr['songzhuangu']  # 送转股
-
-    for i in range(0, len(xdxr)):
-        fh = fenhong[i]
-        pg = peigu[i]
-        pgj = peigujia[i]
-        szg = songzhuangu[i]
-        date = xdxr.index[i]
-
-        df.loc[df.index < date, 'close'] = (df['close'][df.index < date] * 10 - fh + pg * pgj) / (10 + pg + szg)
-        df.loc[df.index < date, 'open'] = (df['open'][df.index < date] * 10 - fh + pg * pgj) / (10 + pg + szg)
-        df.loc[df.index < date, 'high'] = (df['high'][df.index < date] * 10 - fh + pg * pgj) / (10 + pg + szg)
-        df.loc[df.index < date, 'low'] = (df['low'][df.index < date] * 10 - fh + pg * pgj) / (10 + pg + szg)
-
+    """Apply the historical per-event formula in place, in the supplied event order."""
+    columns = list(_OHLC)
+    for event in xdxr.itertuples():
+        before = df.index < event.Index
+        prices = df.loc[before, columns]
+        df.loc[before, columns] = (prices * 10 - event.fenhong + event.peigu * event.peigujia) / (
+            10 + event.peigu + event.songzhuangu
+        )
     return df

@@ -21,7 +21,9 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
+"""QUANTAXIS 旧版研究脚本，独立依赖 QUANTAXIS 和 pytdx。Mootdx 用法见 basic_adjust.py。"""
 import datetime
+from functools import cache
 
 import pandas as pd
 from QUANTAXIS.QAUtil import (QA_util_date_stamp, QA_util_date_str2int,
@@ -60,12 +62,15 @@ def select_best_ip():
     return listx[data.index(min(data))]
 
 
-best_ip = select_best_ip()
+# 首次需要默认服务器时再测速，避免导入脚本即发起连接。
+_default_ip = cache(select_best_ip)
+
+
+def _connect(api, ip, port):
+    return api.connect(_default_ip() if ip is None else ip, port)
 
 
 # return 1 if sh, 0 if sz
-
-
 def __select_market_code(code):
     code = str(code)
     if code[0] in ['5', '6', '9'] or code[:3] in ["009", "126", "110", "201", "202", "203", "204"]:
@@ -73,9 +78,9 @@ def __select_market_code(code):
     return 0
 
 
-def QA_fetch_get_stock_day(code, start_date, end_date, if_fq='00', level='day', ip=best_ip, port=7709):
+def QA_fetch_get_stock_day(code, start_date, end_date, if_fq='00', level='day', ip=None, port=7709):
     api = TdxHq_API()
-    with api.connect(ip, port):
+    with _connect(api, ip, port):
 
         if level in ['day', 'd', 'D', 'DAY', 'Day']:
             level = 9
@@ -245,7 +250,7 @@ def QA_fetch_get_stock_day(code, start_date, end_date, if_fq='00', level='day', 
                        data['open'] != 0].assign(date=data['date'].apply(lambda x: str(x)[0:10]))[start_date:end_date]
 
 
-def QA_fetch_get_stock_min(code, start, end, level='1min', ip=best_ip, port=7709):
+def QA_fetch_get_stock_min(code, start, end, level='1min', ip=None, port=7709):
     api = TdxHq_API()
     type_ = ''
     if str(level) in ['5', '5m', '5min', 'five']:
@@ -258,7 +263,7 @@ def QA_fetch_get_stock_min(code, start, end, level='1min', ip=best_ip, port=7709
         level, type_ = 2, '30min'
     elif str(level) in ['60', '60m', '60min', '1h']:
         level, type_ = 3, '60min'
-    with api.connect(ip, port):
+    with _connect(api, ip, port):
 
         data = pd.concat([api.to_df(api.get_security_bars(level, __select_market_code(
             str(code)), str(code), (25 - i) * 800, 800)) for i in range(26)], axis=0)
@@ -273,10 +278,10 @@ def QA_fetch_get_stock_min(code, start, end, level='1min', ip=best_ip, port=7709
         return data.assign(datetime=data['datetime'].apply(lambda x: str(x)))
 
 
-def QA_fetch_get_stock_latest(code, ip=best_ip, port=7709):
+def QA_fetch_get_stock_latest(code, ip=None, port=7709):
     code = [code] if isinstance(code, str) else code
     api = TdxHq_API(multithread=True)
-    with api.connect(ip, port):
+    with _connect(api, ip, port):
         data = pd.concat([api.to_df(api.get_security_bars(
             9, __select_market_code(item), item, 0, 1)).assign(code=item) for item in code], axis=0)
         return data \
@@ -287,10 +292,10 @@ def QA_fetch_get_stock_latest(code, ip=best_ip, port=7709):
             .drop(['year', 'month', 'day', 'hour', 'minute', 'datetime'], axis=1)
 
 
-def QA_fetch_get_stock_realtime(code=['000001', '000002'], ip=best_ip, port=7709):
+def QA_fetch_get_stock_realtime(code=['000001', '000002'], ip=None, port=7709):
     api = TdxHq_API()
     __data = pd.DataFrame()
-    with api.connect(ip, port):
+    with _connect(api, ip, port):
         code = [code] if type(code) is str else code
         for id_ in range(int(len(code) / 80) + 1):
             __data = __data.append(api.to_df(api.get_security_quotes(
@@ -300,9 +305,9 @@ def QA_fetch_get_stock_realtime(code=['000001', '000002'], ip=best_ip, port=7709
         return data.set_index('code', drop=False, inplace=False)
 
 
-def QA_fetch_get_stock_list(type_='stock', ip=best_ip, port=7709):
+def QA_fetch_get_stock_list(type_='stock', ip=None, port=7709):
     api = TdxHq_API()
-    with api.connect(ip, port):
+    with _connect(api, ip, port):
         data = pd.concat(
             [pd.concat([api.to_df(api.get_security_list(j, i * 1000)).assign(sse='sz' if j == 0 else 'sh').set_index(
                 ['code', 'sse'], drop=False) for i in range(int(api.get_security_count(j) / 1000) + 1)], axis=0) for j
@@ -341,7 +346,7 @@ def QA_fetch_get_stock_list(type_='stock', ip=best_ip, port=7709):
             #    .assign(quanpin=data['name'].apply(lambda x: ''.join(lazy_pinyin(x))))
 
 
-def QA_fetch_get_index_day(code, start_date, end_date, level='day', ip=best_ip, port=7709):
+def QA_fetch_get_index_day(code, start_date, end_date, level='day', ip=None, port=7709):
     '指数日线'
     api = TdxHq_API()
     if level in ['day', 'd', 'D', 'DAY', 'Day']:
@@ -355,7 +360,7 @@ def QA_fetch_get_index_day(code, start_date, end_date, level='day', ip=best_ip, 
     elif level in ['y', 'Y', 'year', 'Year']:
         level = 11
 
-    with api.connect(ip, port):
+    with _connect(api, ip, port):
         if str(code)[0] in ['5', '1']:  # ETF
             data = pd.concat([api.to_df(api.get_security_bars(
                 level, 1 if str(code)[0] in ['0', '8', '9', '5'] else 0, code, (25 - i) * 800, 800)) for i in
@@ -372,7 +377,7 @@ def QA_fetch_get_index_day(code, start_date, end_date, level='day', ip=best_ip, 
         return data.assign(date=data['date'].apply(lambda x: str(x)[0:10]))
 
 
-def QA_fetch_get_index_min(code, start, end, level='1min', ip=best_ip, port=7709):
+def QA_fetch_get_index_min(code, start, end, level='1min', ip=None, port=7709):
     '指数分钟线'
     api = TdxHq_API()
     type_ = ''
@@ -386,7 +391,7 @@ def QA_fetch_get_index_min(code, start, end, level='1min', ip=best_ip, port=7709
         level, type_ = 2, '30min'
     elif str(level) in ['60', '60m', '60min', '1h']:
         level, type_ = 3, '60min'
-    with api.connect(ip, port):
+    with _connect(api, ip, port):
         if str(code)[0] in ['5', '1']:  # ETF
             data = pd.concat([api.to_df(api.get_security_bars(
                 level, 1 if str(code)[0] in ['0', '8', '9', '5'] else 0, code, (25 - i) * 800, 800)) for i in
@@ -421,13 +426,13 @@ def __QA_fetch_get_stock_transaction(code, day, retry, api):
                                                                                         inplace=False)
 
 
-def QA_fetch_get_stock_transaction(code, start, end, retry=2, ip=best_ip, port=7709):
+def QA_fetch_get_stock_transaction(code, start, end, retry=2, ip=None, port=7709):
     '逐笔成交'
     api = TdxHq_API()
 
     real_start, real_end = QA_util_get_real_datelist(start, end)
     real_id_range = []
-    with api.connect(ip, port):
+    with _connect(api, ip, port):
         data = pd.DataFrame()
         for index_ in range(trade_date_sse.index(real_start), trade_date_sse.index(real_end) + 1):
 
@@ -447,11 +452,11 @@ def QA_fetch_get_stock_transaction(code, start, end, retry=2, ip=best_ip, port=7
         return data.assign(datetime=data['datetime'].apply(lambda x: str(x)[0:19]))
 
 
-def QA_fetch_get_stock_xdxr(code, ip=best_ip, port=7709):
+def QA_fetch_get_stock_xdxr(code, ip=None, port=7709):
     '除权除息'
     api = TdxHq_API()
     market_code = __select_market_code(code)
-    with api.connect(ip, port):
+    with _connect(api, ip, port):
         category = {
             '1': '除权除息', '2': '送配股上市', '3': '非流通股上市', '4': '未知股本变动', '5': '股本变化',
             '6': '增发新股', '7': '股份回购', '8': '增发新股上市', '9': '转配股上市', '10': '可转债上市',
@@ -469,10 +474,10 @@ def QA_fetch_get_stock_xdxr(code, ip=best_ip, port=7709):
         return data.assign(date=data['date'].apply(lambda x: str(x)[0:10]))
 
 
-def QA_fetch_get_stock_block(ip=best_ip, port=7709):
+def QA_fetch_get_stock_block(ip=None, port=7709):
     '板块数据'
     api = TdxHq_API()
-    with api.connect(ip, port):
+    with _connect(api, ip, port):
 
         data = pd.concat([api.to_df(api.get_and_parse_block_info("block_gn.dat")),
                           api.to_df(api.get_and_parse_block_info("block.dat")),
@@ -486,11 +491,11 @@ def QA_fetch_get_stock_block(ip=best_ip, port=7709):
             QA_util_log_info('Wrong with fetch block ')
 
 
-def QA_fetch_get_stock_info(code, ip=best_ip, port=7709):
+def QA_fetch_get_stock_info(code, ip=None, port=7709):
     '股票财务数据'
     api = TdxHq_API()
     market_code = __select_market_code(code)
-    with api.connect(ip, port):
+    with _connect(api, ip, port):
         return api.to_df(api.get_finance_info(market_code, code))
 
 

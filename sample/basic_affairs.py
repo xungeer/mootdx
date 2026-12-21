@@ -1,14 +1,7 @@
-from prettytable import PrettyTable
+"""查询在线财务文件目录，仅打印前 5 条。"""
 
-from mootdx.affair import Affair
+if __name__ == '__main__':
+    from mootdx.affair import Affair
 
-df = Affair.files()
-
-t = PrettyTable(["filename", "filesize", "hash"])
-t.align["filename"] = "l"
-t.align["filesize"] = "l"
-t.align["hash"] = "l"
-t.padding_width = 1
-
-[t.add_row([x["filename"], x["filesize"], x["hash"]]) for x in df]
-print(t)
+    for item in Affair.files()[:5]:
+        print(item['filename'], item['filesize'], item['hash'])
