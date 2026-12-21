@@ -16,7 +16,7 @@ Mootdx 的通达信协议层位于 `mootdx/_protocol/`，随同一源码包和 w
 
 公开的 `tdxpy` 0.2.7 源码采用 MIT License。Mootdx 对其修改、融合和再分发时保留
 原始版权与许可声明，后续修改的版权归各自贡献者所有。随发行包提供的权威声明见
-仓库根目录的 `THIRD_PARTY_NOTICES.md`。另可查阅 [v0.14.1 的声明](https://github.com/xungeer/mootdx/blob/v0.14.1/THIRD_PARTY_NOTICES.md)。
+仓库根目录的 `THIRD_PARTY_NOTICES.md`。另可查阅 [v0.14.2 的声明](https://github.com/xungeer/mootdx/blob/v0.14.2/THIRD_PARTY_NOTICES.md)。
 
 协议内收后，握手、报文边界和连接生命周期修复由 Mootdx 统一维护。原始来源版本用于追溯，不表示运行时仍依赖独立的 tdxpy 包。
 

@@ -15,22 +15,22 @@ Mootdx 是面向通达信数据的 Python 接口，覆盖在线行情、本地�
 - 专业财务：查询、下载并解析通达信历史专业财务文件。
 - 命令行：提供服务器测速、行情读取、财务文件处理和批量下载入口。
 
-## 安装 v0.14.1
+## 安装 v0.14.2
 
-v0.14.1 修正行情快照和 K 线的小额成交量、成交额，以及债券和回购的分笔价格。标准行情支持盘后请求当日分笔。
+v0.14.2 修复了短时间戳导致整批快照解析失败的问题，并支持在 pandas 3.0 下对扩展行情中全为空值的成交额或持仓列做分组累加。
 升级前请核对价格换算、扩展行情空值与历史数据，详见[升级说明](docs/upgrade-0.14.md)。
 
-以下命令安装 `xungeer/mootdx` 的 [GitHub v0.14.1 发行版](https://github.com/xungeer/mootdx/releases/tag/v0.14.1)。
+以下命令安装 `xungeer/mootdx` 的 [GitHub v0.14.2 发行版](https://github.com/xungeer/mootdx/releases/tag/v0.14.2)。
 本次通过 GitHub 提供源码、wheel 和校验文件，不发布到 PyPI。安装发行版 wheel：
 
 ```shell
-python -m pip install "https://github.com/xungeer/mootdx/releases/download/v0.14.1/mootdx-0.14.1-py3-none-any.whl"
+python -m pip install "https://github.com/xungeer/mootdx/releases/download/v0.14.2/mootdx-0.14.2-py3-none-any.whl"
 ```
 
 需要源码时，固定到同一 tag：
 
 ```shell
-git clone --branch v0.14.1 --depth 1 https://github.com/xungeer/mootdx.git
+git clone --branch v0.14.2 --depth 1 https://github.com/xungeer/mootdx.git
 cd mootdx
 python -m pip install .
 ```
@@ -61,7 +61,7 @@ finally:
 - [文档导航](docs/index.md)
 - [安装与开发环境](docs/setup.md)
 - [快速上手](docs/quick.md)
-- [v0.14.1 升级说明](docs/upgrade-0.14.md)
+- [v0.14.2 升级说明](docs/upgrade-0.14.md)
 - [Python API](docs/api/index.md)
 - [命令行工具](docs/cli/index.md)
 - [性能测量与复现](docs/performance.md)
