@@ -2,8 +2,15 @@
 import struct
 from collections import OrderedDict
 
+from mootdx._protocol.constants import SH_FUND_PREFIXES, SZ_FUND_PREFIXES, TDXParams
 from mootdx._protocol.helper import get_datetime, get_price, get_volume
 from mootdx._protocol.parser.base import BaseParser, guard_response
+
+
+_FUND_PREFIXES = {
+    TDXParams.MARKET_SH: tuple(p.encode("ascii") for p in SH_FUND_PREFIXES),
+    TDXParams.MARKET_SZ: tuple(p.encode("ascii") for p in SZ_FUND_PREFIXES),
+}
 
 
 class _BarsCmd(BaseParser):
@@ -11,6 +18,7 @@ class _BarsCmd(BaseParser):
 
     response_command = 0x052D
     _with_breadth: bool
+    _float_amount = False
 
     def setParams(self, category, market, code, start, count):
         if type(code) is str:
@@ -22,12 +30,19 @@ class _BarsCmd(BaseParser):
             0x10C, 0x01016408, 0x1C, 0x1C, 0x052D,
             market, code, category, 1, start, count, 0, 0, 0,
         )
+        # 沪深基金 1 分钟成交额是小端 float32。通用量额解码器会放大小额尾数。
+        self._float_amount = (
+            not self._with_breadth and category in (7, 8)
+            and code.startswith(_FUND_PREFIXES.get(market, ()))
+        )
 
     @guard_response
     def parseResponse(self, body_buf):
         self.require_length(body_buf, 2)
         (count,) = struct.unpack_from("<H", body_buf)
         with_breadth = self._with_breadth
+        float_amount = self._float_amount
+        value_format = "<If" if float_amount else "<II"
         self.require_length(body_buf, 2 + count * (20 if with_breadth else 16))
 
         klines = []
@@ -39,7 +54,7 @@ class _BarsCmd(BaseParser):
             close_delta, pos = get_price(body_buf, pos)
             high_delta, pos = get_price(body_buf, pos)
             low_delta, pos = get_price(body_buf, pos)
-            vol, amount = struct.unpack_from("<II", body_buf, pos)
+            vol, amount = struct.unpack_from(value_format, body_buf, pos)
             pos += 8
             if with_breadth:
                 up, down = struct.unpack_from("<HH", body_buf, pos)
@@ -55,7 +70,7 @@ class _BarsCmd(BaseParser):
             previous_close = opening + close_delta
 
             row["vol"] = get_volume(vol)
-            row["amount"] = get_volume(amount)
+            row["amount"] = amount if float_amount else get_volume(amount)
             row["year"] = year
             row["month"] = month
             row["day"] = day
