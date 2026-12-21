@@ -167,6 +167,7 @@ SECURITY_EXCHANGE = ["sz", "sh", 'bj']
 SH_FUND_PREFIXES = frozenset(["50", "51", "52", "53", "55", "56", "57", "58"])
 SZ_FUND_PREFIXES = frozenset(["15", "16", "18"])
 BJ_A_STOCK_PREFIXES = frozenset(["43", "83", "87", "92"])
+BJ_BOND_PREFIXES = frozenset(["81", "82", "91"])
 
 # 股票类型
 SECURITY_TYPE = [
@@ -201,5 +202,5 @@ SECURITY_COEFFICIENT = {
     'BJ_A_STOCK': [0.01, 0.01],
     'BJ_INDEX': [0.01, 1.0],
     'BJ_FUND': [0.001, 1.0],
-    'BJ_BOND': [0.001, 1.0],
+    'BJ_BOND': [0.0001, 1.0],
 }

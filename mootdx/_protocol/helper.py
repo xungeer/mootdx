@@ -5,6 +5,7 @@ from math import ldexp
 from operator import index
 
 from mootdx._protocol.constants import BJ_A_STOCK_PREFIXES
+from mootdx._protocol.constants import BJ_BOND_PREFIXES
 from mootdx._protocol.constants import SECURITY_COEFFICIENT
 from mootdx._protocol.constants import SH_FUND_PREFIXES
 from mootdx._protocol.constants import SZ_FUND_PREFIXES
@@ -119,7 +120,7 @@ def get_security_type(market, code):
         if code_head in SZ_FUND_PREFIXES:
             return "SZ_FUND"
 
-        if code_head in ["10", "11", "12", "13", "14"]:
+        if code_head in ["10", "11", "12", "13", "14", "19", "50", "52", "56"]:
             return "SZ_BOND"
 
     if market in ["SH", "sh", 1]:
@@ -135,7 +136,8 @@ def get_security_type(market, code):
         if code_head in SH_FUND_PREFIXES:
             return "SH_FUND"
 
-        if code_head in ["01", "10", "11", "12", "13", "14", "20"]:
+        if code_head in ("01", "02", "10", "11", "12", "13", "14", "15", "16", "17", "18",
+                         "19", "20", "23", "24", "27"):
             return "SH_BOND"
 
     if market in ["BJ", "bj", 2]:
@@ -144,6 +146,9 @@ def get_security_type(market, code):
 
         if code_head in ["89"]:  # 899XXX北交所指数
             return "BJ_INDEX"
+
+        if code_head in BJ_BOND_PREFIXES:
+            return "BJ_BOND"
 
     logger.debug("Unknown security exchange !")
     raise NotImplementedError

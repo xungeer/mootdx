@@ -3,7 +3,7 @@ import struct
 from collections import OrderedDict
 
 from mootdx._protocol.helper import get_price, get_security_coefficient
-from mootdx._protocol.parser.base import BaseParser
+from mootdx._protocol.parser.base import BaseParser, guard_response
 
 
 class GetMinuteTimeData(BaseParser):
@@ -27,24 +27,33 @@ class GetMinuteTimeData(BaseParser):
         pkg.extend(struct.pack("<H6sI", market, code, 0))
 
         self.send_pkg = pkg
+        self._identity = (market, code)
 
+    @guard_response
     def parseResponse(self, body_buf):
-        pos = 0
-
-        (num,) = struct.unpack("<H", body_buf[:2])
-
-        last_price = 0
-
+        (num,) = struct.unpack_from("<H", body_buf)
+        if not num:
+            return []
+        # 0x051d 含行情及三档盘口。价格、量和盘口均为变长整数，不能用固定长度跳过。
+        identity = struct.unpack_from("<B6s", body_buf, 4)
+        if identity != self._identity:
+            raise ValueError("minute response security differs from request")
+        pos = 13  # 计数与保留位、市场、六位代码、活跃度
+        for _ in range(9):
+            _, pos = get_price(body_buf, pos)
         pos += 4
-        prices = []
+        for _ in range(4 + 3 * 4):
+            _, pos = get_price(body_buf, pos)
+        pos += 2
 
+        prices = []
+        last_price = 0
         for _ in range(num):
             price_raw, pos = get_price(body_buf, pos)
-            reversed1, pos = get_price(body_buf, pos)
-
+            _, pos = get_price(body_buf, pos)
             vol, pos = get_price(body_buf, pos)
-            last_price = float(last_price + price_raw)
-
+            last_price += price_raw
             prices.append(OrderedDict([("price", last_price * self.coefficient), ("vol", vol)]))
 
+        self.require_consumed(body_buf, pos)
         return prices

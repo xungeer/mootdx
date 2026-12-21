@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from tqdm import tqdm
 
+from mootdx._protocol.constants import BJ_A_STOCK_PREFIXES, BJ_BOND_PREFIXES
 from mootdx.consts import FREQUENCY
 from mootdx.consts import MARKET_BJ
 from mootdx.consts import MARKET_SH
@@ -20,18 +21,19 @@ else:
 
 def get_stock_markets(symbols=None):
     assert isinstance(symbols, list), 'stock code need list type'
-    return [[get_stock_market(code), code.strip('sh').strip('sz').strip('bj')] for code in symbols]
+    return [list(split_stock_symbol(code)) for code in symbols]
 
 
 _MARKETS = {'sh': MARKET_SH, 'sz': MARKET_SZ, 'bj': MARKET_BJ}
+_BJ_PREFIXES = BJ_A_STOCK_PREFIXES | BJ_BOND_PREFIXES
 
 
 def get_stock_market(symbol='', string=False):
     """优先使用显式市场前缀，其次按代码推断。返回市场 ID 或小写市场名。"""
     assert isinstance(symbol, str), 'stock code need str type'
-    if symbol.startswith(('sh', 'sz', 'SH', 'SZ', 'bj', 'BJ')):
+    if symbol[:2].lower() in _MARKETS:
         market = symbol[:2].lower()
-    elif symbol.startswith(('43', '83', '87', '92')):
+    elif symbol[:2] in _BJ_PREFIXES or symbol.startswith('899'):
         market = 'bj'
     elif symbol.startswith(('132', '204')):
         market = 'sh'
@@ -40,6 +42,16 @@ def get_stock_market(symbol='', string=False):
     else:
         market = 'sh'
     return _MARKETS[market] if string is False else market
+
+
+def split_stock_symbol(symbol, *, index=False):
+    """显式市场前缀只移除一次。裸 000001 在证券与指数接口含义不同。"""
+    market = get_stock_market(symbol)
+    if symbol[:2].lower() in _MARKETS:
+        return market, symbol[2:]
+    if index and not symbol.startswith('899'):
+        market = MARKET_SH if symbol.startswith(('00', '88', '99', '89')) else MARKET_SZ
+    return market, symbol
 
 
 def gpcw(filepath):

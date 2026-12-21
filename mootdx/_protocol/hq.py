@@ -416,25 +416,17 @@ class TdxHq_API(BaseSocketClient):  # noqa
         """
         import pandas as pd
 
-        # 具体详情参见 https://github.com/rainx/pytdx/issues/5
-        # 具体详情参见 https://github.com/rainx/pytdx/issues/21
-        def __select_market_code(symbol):
-            symbol = str(symbol)
+        from mootdx.utils import split_stock_symbol
 
-            if symbol[0] in ["5", "6", "9"] or symbol[:3] in ["009", "126", "110", "201", "202", "203", "204"]:
-                return 1
-
-            return 0
-
-        # 新版一劳永逸偷懒写法zzz
-        # market_code = 1 if str(code)[0] == '6' else 0
-
-        # https://github.com/rainx/pytdx/issues/33
-        # 0 - 深圳， 1 - 上海
+        # 显式市场和北京证券使用统一路由，其他裸代码保留此旧接口的沪深判定。
+        symbol = str(code)
+        market, code = split_stock_symbol(symbol)
+        if code == symbol and market != TDXParams.MARKET_BJ:
+            market = int(code.startswith(("5", "6", "9", "009", "126", "110", "201", "202", "203", "204")))
 
         result = pd.concat(
             [
-                self.to_df(self.get_security_bars(9, __select_market_code(code), code, (9 - i) * 800, 800))
+                self.to_df(self.get_security_bars(9, market, code, (9 - i) * 800, 800))
                 for i in range(10)
             ],
             axis=0,

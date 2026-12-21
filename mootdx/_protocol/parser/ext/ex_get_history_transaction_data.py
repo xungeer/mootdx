@@ -4,6 +4,7 @@ import struct
 from collections import OrderedDict
 
 from mootdx._protocol.parser.base import BaseParser
+from mootdx._protocol.parser.ext.fields import tick_price
 
 
 class GetHistoryTransactionData(BaseParser):
@@ -106,7 +107,8 @@ class GetHistoryTransactionData(BaseParser):
                         ("date", date),
                         ("hour", hour),
                         ("minute", minute),
-                        ("price", price),
+                        ("price", tick_price(market, price)),
+                        ("price_raw", price),
                         ("volume", volume),
                         ("zengcang", zengcang),
                         ("natrue_name", nature_name),

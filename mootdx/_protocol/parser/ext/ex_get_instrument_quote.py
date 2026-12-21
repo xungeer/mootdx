@@ -3,6 +3,10 @@ import struct
 from collections import OrderedDict
 
 from mootdx._protocol.parser.base import BaseParser
+from mootdx._protocol.parser.ext.fields import DERIVATIVES
+
+
+_AMOUNT_MARKETS = DERIVATIVES | {31, 62, 102}
 
 
 class GetInstrumentQuote(BaseParser):
@@ -44,7 +48,7 @@ class GetInstrumentQuote(BaseParser):
             _,
             zongliang,
             xianliang,
-            _,
+            amount,
             neipan,
             waipai,
             _,
@@ -69,7 +73,7 @@ class GetInstrumentQuote(BaseParser):
             av3,
             av4,
             av5,
-        ) = struct.unpack("<fffffIIIIIIIIIfffffIIIIIfffffIIIII", body_buf[pos : pos + 136])
+        ) = struct.unpack("<fffffIIIIfIIIIfffffIIIIIfffffIIIII", body_buf[pos : pos + 136])
 
         return [
             OrderedDict(
@@ -107,6 +111,7 @@ class GetInstrumentQuote(BaseParser):
                     ("ask_vol3", av3),
                     ("ask_vol4", av4),
                     ("ask_vol5", av5),
+                    ("amount", amount if market in _AMOUNT_MARKETS else None),
                 ]
             )
         ]

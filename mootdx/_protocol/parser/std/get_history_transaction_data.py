@@ -2,8 +2,9 @@
 import struct
 from collections import OrderedDict
 
+from mootdx._protocol.constants import SECURITY_COEFFICIENT
 from mootdx._protocol.helper import get_price
-from mootdx._protocol.helper import get_security_coefficient
+from mootdx._protocol.helper import get_security_type
 from mootdx._protocol.helper import get_time
 from mootdx._protocol.logger import logger
 from mootdx._protocol.parser.base import BaseParser
@@ -19,12 +20,14 @@ class GetHistoryTransactionData(BaseParser):
         :param count:
         :param date:
         """
-        self.coefficient = get_security_coefficient(market=market, code=code)
+        # 0x0fb5 的沪深京债券及回购逐笔以千分之一报价，快照和分时为万分之一。
+        security_type = get_security_type(market, code)
+        self.coefficient = 0.001 if security_type.endswith("_BOND") else SECURITY_COEFFICIENT[security_type][0]
 
         if type(code) is str:
             code = code.encode("utf-8")
 
-        if type(date) is (type(date) is str) or (type(date) is bytes):
+        if isinstance(date, (str, bytes)):
             date = int(date)
 
         pkg = bytearray.fromhex("0c 01 30 01 00 01 12 00 12 00 b5 0f")

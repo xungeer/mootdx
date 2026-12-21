@@ -59,15 +59,14 @@ def test_etf_minute_amounts_match_separately_requested_five_minute_bars(
     assert rows[-1]['vol'] == 0
 
 
-def test_fund_amount_decoding_is_scoped_to_each_minute_request():
-    # 同一解析器先后处理深市基金、股票和其他周期，不能沿用上一次的量额格式。
+def test_security_bars_share_float_fields_without_changing_index_decoder():
     parser = GetSecurityBarsCmd(None)
     body = bytes.fromhex('0100 fdb31603000000000000000000001842')
     parser.setParams(8, 0, b'159629', 0, 1)
     assert parser.parseResponse(body)[0]['amount'] == 38
     for category, market, code in [(8, 0, '000001'), (7, 1, '600000'), (0, 1, '560050')]:
         parser.setParams(category, market, code, 0, 1)
-        assert parser.parseResponse(body)[0]['amount'] == get_volume(0x42180000)
+        assert parser.parseResponse(body)[0]['amount'] == 38
     index = GetIndexBarsCmd(None)
     index.setParams(7, 1, '560050', 0, 1)
     assert index.parseResponse(body + bytes(4))[0]['amount'] == get_volume(0x42180000)

@@ -35,6 +35,7 @@ from mootdx.utils import _client_adjustment
 from mootdx.utils import get_frequency
 from mootdx.utils import get_stock_market
 from mootdx.utils import get_stock_markets
+from mootdx.utils import split_stock_symbol
 from mootdx.utils import to_data
 
 
@@ -353,10 +354,10 @@ class StdQuotes(BaseQuotes):
         :return: pd.dataFrame or None
         """
         frequency = get_frequency(frequency)
-        market = get_stock_market(symbol)
+        market, code = split_stock_symbol(symbol)
 
         def fetch(position, count):
-            return self.client.get_security_bars(int(frequency), int(market), str(symbol), int(position), int(count))
+            return self.client.get_security_bars(int(frequency), int(market), code, int(position), int(count))
 
         adjustment = _client_adjustment(kwargs.get('adjust'))
         rows = _bar_pages(fetch, start, offset, 800, operation='K线', symbol=symbol)
@@ -533,10 +534,10 @@ class StdQuotes(BaseQuotes):
         :return:
         """
         frequency = get_frequency(frequency)
-        market = MARKET_SH if symbol.startswith(('00', '88', '99', '89')) else MARKET_SZ
+        market, code = split_stock_symbol(symbol, index=True)
 
         def fetch(position, count):
-            return self.client.get_index_bars(int(frequency), int(market), str(symbol), int(position), int(count))
+            return self.client.get_index_bars(int(frequency), int(market), code, int(position), int(count))
 
         return to_data(_bar_pages(fetch, start, offset, 800), symbol=symbol, client=self, **kwargs)
 
@@ -560,7 +561,7 @@ class StdQuotes(BaseQuotes):
         :return: pd.dataFrame or None
         """
 
-        market = get_stock_market(symbol)
+        market, symbol = split_stock_symbol(symbol)
 
         if market not in [0, 1, 2]:
             raise MootdxValidationException('市场代码错误, 目前只支持沪深京市场')
@@ -592,7 +593,7 @@ class StdQuotes(BaseQuotes):
         :return: pd.dataFrame or None
         """
 
-        market = get_stock_market(symbol)
+        market, symbol = split_stock_symbol(symbol)
 
         result = self.client.get_transaction_data(int(market), symbol, start, offset)
 
@@ -621,7 +622,7 @@ class StdQuotes(BaseQuotes):
         :return: pd.dataFrame or None
         """
 
-        market = get_stock_market(symbol, string=False)
+        market, symbol = split_stock_symbol(symbol)
 
         if market not in [0, 1, 2]:
             raise MootdxValidationException('市场代码错误, 目前只支持沪深京市场')
@@ -650,7 +651,7 @@ class StdQuotes(BaseQuotes):
         :return: pd.dataFrame or None
         """
 
-        market = int(get_stock_market(symbol))
+        market, symbol = split_stock_symbol(symbol)
 
         if market not in [0, 1, 2 ]:
             raise MootdxValidationException('市场代码错误, 目前只支持沪深京市场')
@@ -669,7 +670,7 @@ class StdQuotes(BaseQuotes):
         """
 
         result = {}
-        market = int(get_stock_market(symbol, string=False))
+        market, symbol = split_stock_symbol(symbol)
 
         if market not in [0, 1, 2]:
             raise MootdxValidationException('市场代码错误, 目前只支持沪深京市场')
@@ -705,7 +706,7 @@ class StdQuotes(BaseQuotes):
         :return: pd.dataFrame or None
         """
 
-        market = get_stock_market(symbol)
+        market, symbol = split_stock_symbol(symbol)
         result = self.client.get_xdxr_info(int(market), symbol)
         if result is None:
             _raise_failed_response('除权除息', symbol)
@@ -738,7 +739,7 @@ class StdQuotes(BaseQuotes):
         """
 
         columns = self._finance_columns(fields)
-        market = get_stock_market(symbol)
+        market, symbol = split_stock_symbol(symbol)
         result = self.client.get_finance_info(market=market, code=symbol)
         if columns is not None and result:
             try:
@@ -931,7 +932,7 @@ class StdQuotes(BaseQuotes):
         last -= int(last / 3.5)  # 非交易日大概是全年的1/3
 
         temp = []
-        market = get_stock_market(code)
+        market, code = split_stock_symbol(code)
 
         for i in range(math.ceil((last - first) / 800)):
             data = self.client.get_security_bars(9, market, code, (first + i * 800), 800)

@@ -1,3 +1,4 @@
+import struct
 from unittest import mock
 
 import pytest
@@ -84,12 +85,15 @@ def test_minute_data_uses_security_price_scale(parser_class, module_name, histor
         payload = b'\x01\x00\x00\x00\x00\x00'
     else:
         parser.setParams(market=1, code=code)
-        payload = b'\x01\x00\x00\x00'
+        # 0x051d 行情头、三档盘口和保留位，变长字段在本例均为零。
+        payload = struct.pack('<HHB6sH', 1, 0, 1, code.encode(), 0) + bytes(9 + 4 + 16 + 2)
 
+    start = len(payload)
+    values = iter((price_raw, 0, 100))
     with mock.patch(
         f'mootdx._protocol.parser.std.{module_name}.get_price',
-        side_effect=[(price_raw, 7), (0, 8), (100, 9)],
+        side_effect=lambda buf, pos: (0 if pos < start else next(values), pos + 1),
     ):
-        result = parser.parseResponse(payload)
+        result = parser.parseResponse(payload + bytes(3))
 
     assert result[0]['price'] == pytest.approx(expected)

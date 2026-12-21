@@ -2,7 +2,6 @@
 import struct
 from collections import OrderedDict
 
-from mootdx._protocol.logger import logger
 from mootdx._protocol.parser.base import BaseParser
 
 
@@ -41,6 +40,7 @@ class GetInstrumentQuoteList(BaseParser):
         if self.category not in [2, 3]:
             return NotImplementedError("暂时不支持期货,港股之外的品类")
 
+        self.require_length(body_buf, pos + num * 300)
         for _ in range(num):
             # 每个块一共300bytes
             market, code = struct.unpack("<B9s", body_buf[pos : pos + 10])
@@ -48,12 +48,7 @@ class GetInstrumentQuoteList(BaseParser):
             pos += 10
 
             if self.category == 3:
-                try:
-                    pos = self.extract_futures(market, code, body_buf, data_list, pos)
-                except Exception as e:
-                    logger.exception(e)
-
-                logger.debug(pos)
+                pos = self.extract_futures(market, code, body_buf, data_list, pos)
 
             elif self.category == 2:
                 pos = self.extract_hongkong_stocks(market, code, body_buf, data_list, pos)
@@ -235,4 +230,4 @@ class GetInstrumentQuoteList(BaseParser):
 
         datalist.append(one)
 
-        return datalist
+        return pos

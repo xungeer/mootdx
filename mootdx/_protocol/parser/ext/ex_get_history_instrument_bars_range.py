@@ -3,11 +3,12 @@ import struct
 from collections import OrderedDict
 
 from mootdx._protocol.parser.base import BaseParser
+from mootdx._protocol.parser.ext.fields import bar_values
 
 
 class GetHistoryInstrumentBarsRange(BaseParser):
     def __init__(self, *args, **kvargs):
-        super().__init__(self, *args, **kvargs)
+        super().__init__(*args, **kvargs)
         self.seq_id = 1
 
     def setParams(self, market, code, date, date2):
@@ -57,19 +58,15 @@ class GetHistoryInstrumentBarsRange(BaseParser):
         :param body_buf:
         :return:
         """
-        klines = []  # noqa
-        pos = 12
-
-        # 算了，前面不解析了，没太大用
-        # (market, code) = struct.unpack("<B9s", body_buf[0: 10]
-
-        (ret_count,) = struct.unpack("H", body_buf[pos : pos + 2])
-        pos = pos + 2
+        klines = []
+        market, ret_count = struct.unpack_from("<B11xH", body_buf)
+        pos = 14
 
         for _ in range(ret_count):
-            (d1, d2, open_price, high, low, close, position, trade, settlementprice) = struct.unpack(
-                "<HHffffIIf", body_buf[pos : pos + 32]
-            )  # noqa
+            d1, d2 = struct.unpack_from("<HH", body_buf, pos)
+            open_price, high, low, close, position, trade, settlementprice, amount = bar_values(
+                body_buf, pos + 4, market
+            )
             pos += 32
 
             year, month, day = self._parse_date(d1)
@@ -89,6 +86,7 @@ class GetHistoryInstrumentBarsRange(BaseParser):
                     ("position", position),
                     ("trade", trade),
                     ("settlementprice", settlementprice),  # noqa
+                    ("amount", amount),
                 ]
             )
 
