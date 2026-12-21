@@ -88,7 +88,10 @@ def test_real_extended_bars_replay_every_value_through_fragmented_transport(even
     stream = FragmentStream(wire, fragment)
     command = configured(event, stream)
     rows = command.call_api()
-    assert rows == event["decoded"]
+    # Preserve the capture and all other fields. The 4-byte union is meaningful
+    # as open interest for futures and as turnover for the index.
+    inactive = "amount" if parameters(event)[1] == 47 else "position"
+    assert rows == [dict(row, **{inactive: None}) for row in event["decoded"]]
     assert command.rsp_body == bytes.fromhex(event["response_hex"])
     assert bytes(stream.sent) == bytes.fromhex(event["request_hex"])
     assert stream.recv_pkg_bytes == len(wire)
@@ -98,15 +101,15 @@ def test_real_extended_bars_replay_every_value_through_fragmented_transport(even
 
 @pytest.mark.parametrize("identity,expected", [
     ((8, 62, "932000"), (2804.5048828125, 2804.554931640625, 2804.5048828125,
-                         2804.554931640625, 1166002432, 354, 4092.5625)),
+                         2804.554931640625, None, 354, 4092.5625)),
     ((9, 62, "932000"), (2778.611083984375, 2806.856689453125, 2777.90966796875,
-                         2804.5546875, 1218602258, 274, 332584.5625)),
+                         2804.5546875, None, 274, 332584.5625)),
     ((8, 47, "IFL0"), (4052.199951171875, 4053.60009765625, 4049.39990234375,
-                       4049.39990234375, 44337, 153, 6.212937001276941e-41)),
+                       4049.39990234375, 44337, 153, None)),
     ((9, 47, "IFL0"), (4088.0, 4091.199951171875, 4047.199951171875,
-                       4049.39990234375, 44337, 204, 6.212937001276941e-41)),
+                       4049.39990234375, 44337, 204, None)),
 ])
-def test_concrete_index_and_futures_values_remain_the_original_decoder_contract(identity, expected):
+def test_concrete_index_and_futures_fields(identity, expected):
     event = next(item for item in BARS if parameters(item)[:3] == identity)
     row = configured(event, None).parseResponse(bytes.fromhex(event["response_hex"]))[-1]
     assert tuple(row[key] for key in ("open", "high", "low", "close",
@@ -115,7 +118,7 @@ def test_concrete_index_and_futures_values_remain_the_original_decoder_contract(
     assert (row["year"], row["month"], row["day"], row["hour"], row["minute"]) == (2026, 11, 10, 15, 0)
 
 
-def test_futures_amount_is_preserved_bit_reinterpretation_not_certified_turnover():
+def test_futures_position_does_not_also_become_turnover():
     for event in BARS:
         if parameters(event)[1] != 47:
             continue
@@ -127,5 +130,5 @@ def test_futures_amount_is_preserved_bit_reinterpretation_not_certified_turnover
             # float32 amount. Preservation does NOT validate monetary meaning.
             word = payload[20 + index * 32 + 20:20 + index * 32 + 24]
             assert struct.unpack("<I", word)[0] == row["position"]
-            assert struct.unpack("<f", word)[0] == row["amount"]
-            assert 0 < row["amount"] < 1e-30
+            assert struct.unpack("<f", word)[0] == event["decoded"][index]["amount"]
+            assert row["amount"] is None

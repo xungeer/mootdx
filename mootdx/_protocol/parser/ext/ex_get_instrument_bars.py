@@ -4,6 +4,7 @@ from collections import OrderedDict
 
 from mootdx._protocol.helper import get_datetime
 from mootdx._protocol.parser.base import BaseParser
+from mootdx._protocol.parser.ext.fields import bar_values
 
 
 class GetInstrumentBars(BaseParser):
@@ -34,8 +35,8 @@ class GetInstrumentBars(BaseParser):
         :param body_buf:
         :return:
         """
-        pos = 0
-        pos += 18
+        market = body_buf[0]
+        pos = 18
 
         (ret_count,) = struct.unpack("<H", body_buf[pos : pos + 2])
         pos += 2
@@ -44,9 +45,7 @@ class GetInstrumentBars(BaseParser):
 
         for _ in range(ret_count):
             year, month, day, hour, minute, pos = get_datetime(self.category, body_buf, pos)
-            open_price, high, low, close, position, trade, price = struct.unpack("<ffffIIf", body_buf[pos : pos + 28])
-
-            (amount,) = struct.unpack("f", body_buf[pos + 16 : pos + 16 + 4])
+            open_price, high, low, close, position, trade, price, amount = bar_values(body_buf, pos, market)
             pos += 28
 
             kline = OrderedDict(

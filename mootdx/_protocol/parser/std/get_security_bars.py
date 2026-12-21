@@ -28,6 +28,8 @@ class _BarsCmd(BaseParser):
         self.require_length(body_buf, 2)
         (count,) = struct.unpack_from("<H", body_buf)
         with_breadth = self._with_breadth
+        # 普通证券 0x052d 的量、额均为小端 float32。指数含涨跌家数，保留其原解码。
+        value_format = "<II" if with_breadth else "<ff"
         self.require_length(body_buf, 2 + count * (20 if with_breadth else 16))
 
         klines = []
@@ -39,9 +41,10 @@ class _BarsCmd(BaseParser):
             close_delta, pos = get_price(body_buf, pos)
             high_delta, pos = get_price(body_buf, pos)
             low_delta, pos = get_price(body_buf, pos)
-            vol, amount = struct.unpack_from("<II", body_buf, pos)
+            vol, amount = struct.unpack_from(value_format, body_buf, pos)
             pos += 8
             if with_breadth:
+                vol, amount = get_volume(vol), get_volume(amount)
                 up, down = struct.unpack_from("<HH", body_buf, pos)
                 pos += 4
 
@@ -54,8 +57,8 @@ class _BarsCmd(BaseParser):
             row["low"] = self._cal_price1000(opening, low_delta)
             previous_close = opening + close_delta
 
-            row["vol"] = get_volume(vol)
-            row["amount"] = get_volume(amount)
+            row["vol"] = vol
+            row["amount"] = amount
             row["year"] = year
             row["month"] = month
             row["day"] = day

@@ -154,12 +154,12 @@ class TestGetServerAdjustedSecurityBarsCmd(unittest.TestCase):
         parser.category = 13
         price_diffs = iter([10000, 200, 300, -100])
         timestamp = int((datetime(2026, 7, 21, 14, 57, 5) - datetime(2003, 12, 31)).total_seconds())
-        body = struct.pack("<HI", 1, timestamp) + b"\x00" * 4 + struct.pack("<II", 123, 456)
+        body = struct.pack("<HI", 1, timestamp) + b"\x00" * 4 + struct.pack("<ff", 123, 456)
 
         with mock.patch(
             f"{PARSER_MODULE}.get_price",
             side_effect=lambda payload, pos: (next(price_diffs), pos + 1),
-        ), mock.patch(f"{PARSER_MODULE}.get_volume", side_effect=float):
+        ):
             result = parser.parseResponse(body)
 
         self.assertEqual(result[0]["datetime"], "2026-07-21 14:57:05")

@@ -6,7 +6,6 @@ from datetime import datetime
 from datetime import timedelta
 
 from mootdx._protocol.helper import get_price
-from mootdx._protocol.helper import get_volume
 from mootdx._protocol.parser.std.get_security_bars import GetSecurityBarsCmd
 
 
@@ -172,12 +171,8 @@ class GetServerAdjustedSecurityBarsCmd(GetSecurityBarsCmd):
             price_high_diff, pos = get_price(body_buf, pos)
             price_low_diff, pos = get_price(body_buf, pos)
 
-            (vol_raw,) = struct.unpack("<I", body_buf[pos : pos + 4])
-            vol = get_volume(vol_raw)
-            pos += 4
-            (amount_raw,) = struct.unpack("<I", body_buf[pos : pos + 4])
-            amount = get_volume(amount_raw)
-            pos += 4
+            vol, amount = struct.unpack_from("<ff", body_buf, pos)
+            pos += 8
 
             open_ = self._cal_price1000(price_open_diff, pre_diff_base)
             price_open_diff += pre_diff_base

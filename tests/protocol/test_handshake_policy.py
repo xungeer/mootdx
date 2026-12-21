@@ -10,12 +10,15 @@ import struct
 from pathlib import Path
 
 import pytest
+from freezegun import freeze_time
 
-from mootdx._protocol.exceptions import TdxHandshakeError, TdxHandshakeRejected, ValidationException
+from mootdx._protocol.exceptions import TdxHandshakeError, TdxHandshakeRejected, TdxResponseError, ValidationException
 from mootdx._protocol.exhq import TdxExHq_API
 from mootdx._protocol.hq import TdxHq_API
 from mootdx._protocol.parser.base import ResponseRecvFails
 from mootdx._protocol.parser.setup_commands import ExSetupCmd1
+from mootdx.exceptions import MootdxDataException
+from mootdx.quotes import StdQuotes
 
 
 _FIXTURE_DIR = Path(__file__).parent / "fixtures"
@@ -114,6 +117,30 @@ def test_default_uses_two_captured_steps_and_keeps_their_identity(monkeypatch):
     finally:
         api.close()
     assert sock.close_count == 1
+
+
+@pytest.mark.parametrize("clock", ["2026-12-21 12:00", "2026-12-21 19:14"])
+def test_transaction_outside_session_uses_normal_handshake_and_validates_reply(monkeypatch, clock):
+    # 501186, captured after close. Only the second reply's command is deliberately corrupted.
+    request = bytes.fromhex("0c17080101010e000e00c50f010035303131383600007800")
+    reply = bytes.fromhex("b1cb74000c1708010100c50f0a000a0001005302850c01010100")
+    bad_reply = reply[:10] + b"\xb5\x0f" + reply[12:]
+    setup = [exchange(captured(name)) for name in ("SetupCmd1", "SetupCmd2")]
+    sock = ReplaySocket(setup + [(request, reply), (request, bad_reply)])
+    socket_factory(monkeypatch, sock)
+    client = StdQuotes(server=("127.0.0.1", 7709))
+    try:
+        with freeze_time(clock):
+            data = client.transaction("501186", offset=120)
+            assert data.attrs["mootdx"]["request_date"] is None
+            assert data["price"].tolist() == pytest.approx([0.773])
+            with pytest.raises(MootdxDataException, match="当日逐笔"):
+                client.transaction("501186", offset=120)
+        assert isinstance(client.last_error, TdxResponseError)
+        assert client.last_error.kind == "unexpected_response"
+        assert sock.close_count == 1 and not sock.exchanges
+    finally:
+        client.close()
 
 
 @pytest.mark.parametrize("step", [1, 2])

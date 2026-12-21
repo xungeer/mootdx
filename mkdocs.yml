@@ -13,7 +13,7 @@ nav:
       - 文档导航: index.md
       - 安装与开发: setup.md
       - 快速上手: quick.md
-      - 升级到 v0.14.0: upgrade-0.14.md
+      - 升级到 v0.14.1: upgrade-0.14.md
       - 升级到 v0.13.1: upgrade-0.13.md
 
   - Python API:

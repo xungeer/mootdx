@@ -2,7 +2,8 @@
 import struct
 from collections import OrderedDict
 
-from mootdx._protocol.helper import get_price, get_security_coefficient, get_volume
+from mootdx._protocol.exceptions import TdxResponseError
+from mootdx._protocol.helper import get_price, get_security_coefficient
 from mootdx._protocol.parser.base import BaseParser, guard_response
 
 
@@ -14,6 +15,7 @@ _BOOK_FIELDS = tuple(
 
 class GetSecurityQuotesCmd(BaseParser):
     response_command = 0x053e
+    _requested = None
 
     def setParams(self, all_stock):
         """按 (market, code) 顺序编码多证券快照请求。"""
@@ -27,10 +29,12 @@ class GetSecurityQuotesCmd(BaseParser):
         val = (0x10C, 0x02006320, pkgdatalen, pkgdatalen, 0x5053E, 0, 0, stock_len)
         pkg = bytearray(struct.pack("<HIHHIIHH", *val))
 
+        self._requested = []
         for market, code in all_stock:
             if type(code) is str:
                 code = code.encode("utf-8")
 
+            self._requested.append((market, code))
             pkg.extend(struct.pack("<B6s", market, code))
 
         self.send_pkg = pkg
@@ -41,7 +45,7 @@ class GetSecurityQuotesCmd(BaseParser):
         (num_stock,) = struct.unpack_from("<H", body_buf, 2)
         pos = 4
         stocks = []
-        for _ in range(num_stock):
+        for index in range(num_stock):
             market, code, active1 = struct.unpack_from("<B6sH", body_buf, pos)
             pos += 9
             price, pos = get_price(body_buf, pos)
@@ -57,8 +61,8 @@ class GetSecurityQuotesCmd(BaseParser):
             vol, pos = get_price(body_buf, pos)
             cur_vol, pos = get_price(body_buf, pos)
 
-            (amount_raw,) = struct.unpack_from("<I", body_buf, pos)
-            amount = get_volume(amount_raw)
+            # 0x053e 的成交额为小端 float32，成交量仍是前面的变长整数。
+            (amount,) = struct.unpack_from("<f", body_buf, pos)
             pos += 4
 
             s_vol, pos = get_price(body_buf, pos)
@@ -87,6 +91,15 @@ class GetSecurityQuotesCmd(BaseParser):
 
             reversed_bytes9, active2 = struct.unpack_from("<hH", body_buf, pos)
             pos += 4
+
+            # 无效市场组合有时返回另一证券的零行情，不能按原列表位置交给调用者。
+            if self._requested is not None and (
+                num_stock != len(self._requested) or self._requested[index] != (market, code)
+            ):
+                raise TdxResponseError(
+                    f"snapshot identity mismatch at row {index}: received {market}/{code!r}",
+                    command=self.command, response=body_buf, kind="unexpected_response",
+                )
 
             code = code.decode("utf-8")
             coefficient = get_security_coefficient(market, code)

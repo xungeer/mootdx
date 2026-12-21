@@ -11,22 +11,22 @@
 单独安装 `tdxpy`，也不需要 GitHub SSH 权限。内置源码的归属与许可见
 [第三方声明](third-party.md)。
 
-## 安装 v0.14.0
+## 安装 v0.14.1
 
-v0.14.0 新增[本地权息复权](api/adjustment.md)、快照派生指标和财务选列。
-**升级前请核对历史数据。** 客户端复权结果、在线财务金额及每股收益换算已有变化。详见[升级说明](upgrade-0.14.md)。
+v0.14.1 修正行情快照和 K 线的小额成交量、成交额，以及债券和回购的分笔价格。标准行情支持盘后请求当日分笔。
+升级前请核对价格换算、扩展行情空值与历史数据，详见[升级说明](upgrade-0.14.md)。
 
-以下命令安装 `xungeer/mootdx` 的 [GitHub v0.14.0 发行版](https://github.com/xungeer/mootdx/releases/tag/v0.14.0)。
+以下命令安装 `xungeer/mootdx` 的 [GitHub v0.14.1 发行版](https://github.com/xungeer/mootdx/releases/tag/v0.14.1)。
 本次通过 GitHub 提供源码、wheel 和校验文件，不发布到 PyPI。安装发行版 wheel：
 
 ```shell
-python -m pip install "https://github.com/xungeer/mootdx/releases/download/v0.14.0/mootdx-0.14.0-py3-none-any.whl"
+python -m pip install "https://github.com/xungeer/mootdx/releases/download/v0.14.1/mootdx-0.14.1-py3-none-any.whl"
 ```
 
 需要源码时，固定到同一 tag：
 
 ```shell
-git clone --branch v0.14.0 --depth 1 https://github.com/xungeer/mootdx.git
+git clone --branch v0.14.1 --depth 1 https://github.com/xungeer/mootdx.git
 cd mootdx
 python -m pip install .
 ```
@@ -36,20 +36,20 @@ python -m pip install .
 也可以从同一 Release 下载 wheel、源码包及校验文件，核对 SHA-256 后安装本地文件：
 
 ```shell
-python -m pip install ./mootdx-0.14.0-py3-none-any.whl
+python -m pip install ./mootdx-0.14.1-py3-none-any.whl
 # 或安装源码包
-python -m pip install ./mootdx-0.14.0.tar.gz
+python -m pip install ./mootdx-0.14.1.tar.gz
 ```
 
 wheel 已包含协议层，安装时只需解析公开运行依赖。项目没有 `cli` 或 `all` 安装
-附加项。安装后检查版本和命令行入口，版本应为 `0.14.0`：
+附加项。安装后检查版本和命令行入口，版本应为 `0.14.1`：
 
 ```shell
 python -c "import mootdx; print(mootdx.__version__)"
 python -m mootdx --help
 ```
 
-同名 PyPI 项目及其版本号不能证明它包含本 fork 的实现。复现 v0.14.0 应使用上述固定 tag 或 Release 产物。从 v0.12 或更早版本升级时，另请按 [v0.13 的协议迁移说明](upgrade-0.13.md) 更新依赖及导入路径。
+同名 PyPI 项目及其版本号不能证明它包含本 fork 的实现。复现 v0.14.1 应使用上述固定 tag 或 Release 产物。从 v0.12 或更早版本升级时，另请按 [v0.13 的协议迁移说明](upgrade-0.13.md) 更新依赖及导入路径。
 
 ## 开发与测试
 

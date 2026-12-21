@@ -11,7 +11,6 @@ from mootdx._protocol.exceptions import (
     TdxConnectionError, TdxHandshakeError, TdxHandshakeRejected,
     TdxProtocolError, ValidationException,
 )
-from mootdx._protocol.helper import time_frame
 from mootdx._protocol.parser.setup_commands import SetupCmd1
 from mootdx._protocol.parser.setup_commands import SetupCmd2
 from mootdx._protocol.parser.setup_commands import SetupCmd3
@@ -218,17 +217,13 @@ class TdxHq_API(BaseSocketClient):  # noqa
     @last_ack_time
     def get_transaction_data(self, market, code, start, count):
         """
-        获取分笔数据
+        获取主站当前提供的分笔数据。请求不含日期，指定交易日请用 get_history_transaction_data。
         :param market:
         :param code:
         :param start:
         :param count:
         :return:
         """
-        if not time_frame():
-            warnings.warn("目前不是交易时间段, 此接口必须在交易时间才能使用", DeprecationWarning)
-            return None
-
         cmd = GetTransactionData(self.client, lock=self.lock)
         cmd.setParams(market, code, start, count)
 
@@ -416,25 +411,17 @@ class TdxHq_API(BaseSocketClient):  # noqa
         """
         import pandas as pd
 
-        # 具体详情参见 https://github.com/rainx/pytdx/issues/5
-        # 具体详情参见 https://github.com/rainx/pytdx/issues/21
-        def __select_market_code(symbol):
-            symbol = str(symbol)
+        from mootdx.utils import split_stock_symbol
 
-            if symbol[0] in ["5", "6", "9"] or symbol[:3] in ["009", "126", "110", "201", "202", "203", "204"]:
-                return 1
-
-            return 0
-
-        # 新版一劳永逸偷懒写法zzz
-        # market_code = 1 if str(code)[0] == '6' else 0
-
-        # https://github.com/rainx/pytdx/issues/33
-        # 0 - 深圳， 1 - 上海
+        # 显式市场和北京证券使用统一路由，其他裸代码保留此旧接口的沪深判定。
+        symbol = str(code)
+        market, code = split_stock_symbol(symbol)
+        if code == symbol and market != TDXParams.MARKET_BJ:
+            market = int(code.startswith(("5", "6", "9", "009", "126", "110", "201", "202", "203", "204")))
 
         result = pd.concat(
             [
-                self.to_df(self.get_security_bars(9, __select_market_code(code), code, (9 - i) * 800, 800))
+                self.to_df(self.get_security_bars(9, market, code, (9 - i) * 800, 800))
                 for i in range(10)
             ],
             axis=0,

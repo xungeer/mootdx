@@ -93,17 +93,60 @@ responses: market 62/index 932000 and market 47/futures IFL0, categories 8 and 9
 Each request has two records. Complete application headers, compressed bodies
 and decompressed parser inputs are retained; this is not a TCP pcap.
 
-`test_protocol_extended_fixture.py` replays the real frames through partial
-writes and fragmented header/body reads, then checks every original decoded
-field plus explicit OHLC, date/time, position, trade and amount values. A
-separately labelled synthetic header mutation checks that extension setup does
-not inherit the standard-market frame schema. No runtime extension decoder or
-handshake policy is changed by these tests.
+`test_protocol_extended_fixture.py` replays these frames using partial writes
+and fragmented reads. The original decoded output remains in the capture.
+On replay, the word following OHLC is open interest for IFL0 and turnover for
+932000. The inactive field is now null. A separate test still reproduces the
+old reinterpretation of open interest as a tiny float from the original bytes.
 
-For futures, the existing `amount` value is the same four bytes used for
-`position`, reinterpreted as float32; it is consequently extremely small.
-The test deliberately preserves this original API output. It does **not**
-certify that field as economically meaningful turnover, establish an official
-unit, or validate all extension markets/interfaces. The root investigation
-separately compared these four responses through the patched mootdx wrapper;
-all fields matched the original decoder output.
+## Quote responses captured on 2026-12-21
+
+`quotes_20261221.json` contains 148 standard and extended server response
+bodies captured after the close in Asia/Shanghai. Keys identify test cases.
+Each value contains the market family, parser class, positional arguments for
+`setParams`, and the complete parser input compressed with zlib and encoded
+as Base64. Decode with `zlib.decompress(base64.b64decode(block))`. This storage
+compression is independent of the transport. Requests, host configuration and
+account information are excluded. The two wrong-market snapshots deliberately
+retain the server's original 600839 placeholder.
+
+Run `python -m pytest tests/protocol/test_quotes_replay.py` without networking.
+The independent checks use the following observations.
+
+- Separate 1-minute and 5-minute requests cover 560050 on October 20–22.
+  The unadjusted, forward and backward adjusted minute responses were byte
+  identical over this interval. Only one copy is stored.
+- Tushare daily records for 160105.SZ on October 14 and 15 show 1 and 42 lots.
+  On December 21, 501186.SH recorded 0.062 thousand yuan. Its 0x053e amount
+  bytes `00 00 78 42` also give 62 yuan, matching three independent K-line requests.
+  On December 21, 118078.SH and 127109.SZ show volumes of 147279 and 12212,
+  and 920001.BJ shows turnover of 7336.842 thousand yuan. The latter is also
+  checked against independent five-minute bars within one float32 spacing.
+- The 0x051d and 0x0fb4 captures are independent requests. Index values can
+  differ. The short and full 399001 requests preserve different terminal
+  prices already present in the wire deltas.
+- Extension ticks are checked against separately requested closes for 19
+  markets. IC2701.CFX daily volume was 42126 with open interest 65530 and
+  turnover 5498681.224 in ten thousand yuan. The snapshot turnover also
+  agrees with the independently requested quote list. The interval responses
+  contain 240 minutes each for IC2701 and 932000.
+
+### After-close transaction replay
+
+The 12 `current_tick_*` bodies come from standard command `0x0fc5` on
+2026-12-21 at 19:14:24–19:14:30 Asia/Shanghai. Each request asked for the
+latest 120 rows. The source capture is `cross-43-1797851664133428000.jsonl`,
+SHA-256 `de62a05f4b27c0305c75db75443941f7cca6134138beedc7cc7fa0346c8cd0ce`.
+Only the local clock check was bypassed during capture.
+
+The same node also received dated requests for 20261221 (`0x0fb5`). Seven
+`tick_*` bodies were added. Five matched existing decoded response bodies
+byte for byte, including 821001 where both the 3-row and 120-row requests
+returned one zero-volume record. It establishes the quoted price only.
+The 12 pairs cover 1,202 records. Compare all common fields in order,
+check the last price against separate daily bars, and retain the current
+command's extra `num` field.
+
+`test_handshake_policy.py` also replays the captured 501186 request and
+uncompressed response including its original header. The lunchtime clock
+and the wrong-command response are simulated to test client behavior.

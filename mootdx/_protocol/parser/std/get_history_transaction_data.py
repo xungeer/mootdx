@@ -3,8 +3,8 @@ import struct
 from collections import OrderedDict
 
 from mootdx._protocol.helper import get_price
-from mootdx._protocol.helper import get_security_coefficient
 from mootdx._protocol.helper import get_time
+from mootdx._protocol.helper import get_transaction_coefficient
 from mootdx._protocol.logger import logger
 from mootdx._protocol.parser.base import BaseParser
 
@@ -19,12 +19,12 @@ class GetHistoryTransactionData(BaseParser):
         :param count:
         :param date:
         """
-        self.coefficient = get_security_coefficient(market=market, code=code)
+        self.coefficient = get_transaction_coefficient(market, code)
 
         if type(code) is str:
             code = code.encode("utf-8")
 
-        if type(date) is (type(date) is str) or (type(date) is bytes):
+        if isinstance(date, (str, bytes)):
             date = int(date)
 
         pkg = bytearray.fromhex("0c 01 30 01 00 01 12 00 12 00 b5 0f")
