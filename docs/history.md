@@ -1,3 +1,11 @@
+## v0.13.1 (2026-12-21)
+
+### Fixed
+
+- 修复与 AKShare 1.20.82 共用环境时的依赖冲突。Mootdx 现在支持 `mini-racer>=0.12.0,<0.15.0`，两个库可共用 0.13 或 0.14 系列。
+- 更新 Poetry 锁文件和 `requirements.txt`，将 pandas 从 1.5.3 更新到 2.3.3，并按 Python 版本选择兼容的 NumPy。单独安装 Mootdx 时仍支持 Python 3.10 和 pandas 1.5。
+- 新增新浪交易日历离线解码测试，覆盖随包分发的 `holiday.js` 在 MiniRacer 中的执行及日期转换。
+
 ## v0.13.0 (2026-11-17)
 
 通过 [GitHub Release](https://github.com/xungeer/mootdx/releases/tag/v0.13.0) 提供源码、

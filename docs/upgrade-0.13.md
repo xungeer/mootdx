@@ -1,4 +1,13 @@
-# 升级到 v0.13.0
+# 升级到 v0.13.1
+
+## 从 v0.13.0 升级
+
+v0.13.1 放宽了 `mini-racer` 的版本限制，行情接口和连接行为保持不变。
+使用 AKShare 1.20.82 时，请使用 Python 3.11.5 或更高版本，并在同一环境中
+[安装 Mootdx 和 AKShare](faq/py_mini_racer.md)。如果应用锁定了旧依赖，还需
+更新锁文件，确保 `mini-racer` 和 `pandas` 满足两个包的共同要求。
+
+## 从 v0.12 及更早版本升级
 
 v0.13.0 将行情 API 与原 TDXPY 协议实现放入同一个 Mootdx 发行包，并合入握手、
 传输和连接生命周期修复。此版本发布于 `xungeer/mootdx` 的 GitHub，安装方法见
@@ -12,7 +21,7 @@ v0.13.0 将行情 API 与原 TDXPY 协议实现放入同一个 Mootdx 发行包�
 
 需要低层客户端或自定义解析器的调用方，按实际使用的入口迁移：
 
-| 原入口 | v0.13.0 入口 |
+| 原入口 | v0.13.1 入口 |
 | --- | --- |
 | `tdxpy.hq.TdxHq_API` | `mootdx.protocol.TdxHq_API` |
 | `tdxpy.exhq.TdxExHq_API` | `mootdx.protocol.TdxExHq_API` |
@@ -31,7 +40,7 @@ Mootdx 不创建顶层 `tdxpy` 命名空间，也不满足其他包的 `Requires
 
 ## 连接行为
 
-| 场景 | v0.13.0 行为 |
+| 场景 | v0.13.1 行为 |
 | --- | --- |
 | 普通标准行情 | 默认 `minimal` 两步握手；需要旧序列时显式传 `handshake='legacy'` |
 | 服务端复权 | 独立连接使用 `single` 单步握手，并继承调用方的网络重试预算 |
