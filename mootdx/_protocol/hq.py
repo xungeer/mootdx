@@ -11,7 +11,6 @@ from mootdx._protocol.exceptions import (
     TdxConnectionError, TdxHandshakeError, TdxHandshakeRejected,
     TdxProtocolError, ValidationException,
 )
-from mootdx._protocol.helper import time_frame
 from mootdx._protocol.parser.setup_commands import SetupCmd1
 from mootdx._protocol.parser.setup_commands import SetupCmd2
 from mootdx._protocol.parser.setup_commands import SetupCmd3
@@ -218,17 +217,13 @@ class TdxHq_API(BaseSocketClient):  # noqa
     @last_ack_time
     def get_transaction_data(self, market, code, start, count):
         """
-        获取分笔数据
+        获取主站当前提供的分笔数据。请求不含日期，指定交易日请用 get_history_transaction_data。
         :param market:
         :param code:
         :param start:
         :param count:
         :return:
         """
-        if not time_frame():
-            warnings.warn("目前不是交易时间段, 此接口必须在交易时间才能使用", DeprecationWarning)
-            return None
-
         cmd = GetTransactionData(self.client, lock=self.lock)
         cmd.setParams(market, code, start, count)
 

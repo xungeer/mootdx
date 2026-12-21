@@ -91,6 +91,14 @@ def get_security_coefficient(market=None, code=None):
     return SECURITY_COEFFICIENT[get_security_type(market, code)][0]
 
 
+def get_transaction_coefficient(market, code):
+    """当日 0x0fc5 和历史 0x0fb5 分笔共用价格系数，债券和回购有别于快照、分时。"""
+    security_type = get_security_type(market, code)
+    if security_type.endswith("_BOND"):
+        return 0.001
+    return SECURITY_COEFFICIENT[security_type][0]
+
+
 def get_security_type(market, code):
     """
     获取股票类型, A股, B股, 指数等

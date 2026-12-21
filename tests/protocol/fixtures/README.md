@@ -101,7 +101,7 @@ old reinterpretation of open interest as a tiny float from the original bytes.
 
 ## Quote responses captured on 2026-12-21
 
-`quotes_20261221.json` contains 129 standard and extended server response
+`quotes_20261221.json` contains 148 standard and extended server response
 bodies captured after the close in Asia/Shanghai. Keys identify test cases.
 Each value contains the market family, parser class, positional arguments for
 `setParams`, and the complete parser input compressed with zlib and encoded
@@ -130,3 +130,23 @@ The independent checks use the following observations.
   turnover 5498681.224 in ten thousand yuan. The snapshot turnover also
   agrees with the independently requested quote list. The interval responses
   contain 240 minutes each for IC2701 and 932000.
+
+### After-close transaction replay
+
+The 12 `current_tick_*` bodies come from standard command `0x0fc5` on
+2026-12-21 at 19:14:24–19:14:30 Asia/Shanghai. Each request asked for the
+latest 120 rows. The source capture is `cross-43-1797851664133428000.jsonl`,
+SHA-256 `de62a05f4b27c0305c75db75443941f7cca6134138beedc7cc7fa0346c8cd0ce`.
+Only the local clock check was bypassed during capture.
+
+The same node also received dated requests for 20261221 (`0x0fb5`). Seven
+`tick_*` bodies were added. Five matched existing decoded response bodies
+byte for byte, including 821001 where both the 3-row and 120-row requests
+returned one zero-volume record. It establishes the quoted price only.
+The 12 pairs cover 1,202 records. Compare all common fields in order,
+check the last price against separate daily bars, and retain the current
+command's extra `num` field.
+
+`test_handshake_policy.py` also replays the captured 501186 request and
+uncompressed response including its original header. The lunchtime clock
+and the wrong-command response are simulated to test client behavior.

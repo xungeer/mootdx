@@ -169,6 +169,24 @@ def test_historical_bond_and_repo_prices(code, close):
     assert replay('tick_' + code)[-1]['price'] == pytest.approx(close)
 
 
+@pytest.mark.parametrize('code,close,last_num', [
+    ('118078', 138.042, 2), ('127109', 136.260, 7),
+    ('204001', 1.325, 439), ('131810', 1.305, 29),
+    ('821001', 100.744, 0),  # 仅有一条零量记录
+    ('600000', 10.50, 1), ('000001', 11.77, 2), ('920001', 9.42, 0),
+    ('510300', 4.065, 4064), ('159915', 2.381, 2382),
+    ('560050', 0.919, 919), ('501186', 0.773, 1),
+])
+def test_after_close_ticks_match_dated_history_and_independent_close(code, close, last_num):
+    current = replay('current_tick_' + code)
+    history = replay('tick_' + code)
+    assert len(current) == len(history) == (1 if code in ('821001', '501186') else 120)
+    assert current[-1]['price'] == pytest.approx(close)
+    assert current[-1]['num'] == last_num
+    for tick, dated in zip(current, history):
+        assert {k: v for k, v in tick.items() if k != 'num'} == dated
+
+
 @pytest.mark.parametrize('code,close', [
     ('600000', 10.5), ('920000', 9.72), ('510300', 4.065), ('118078', 138.042), ('127109', 136.26),
 ])
