@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Mootdx v0.13.0 内置的通达信协议层包含由以下项目演进而来的源码：
+Mootdx v0.13.1 内置的通达信协议层包含由以下项目演进而来的源码：
 
 - `tdxpy` 0.2.7，公开发布于 PyPI：<https://pypi.org/project/tdxpy/0.2.7/>
 - `xungeer/tdxpy` v0.3.0，提交

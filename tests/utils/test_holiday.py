@@ -53,6 +53,19 @@ class TestHoliday(TestCase):
         assert holiday('20220123', '%Y%m%d')
 
 
+def test_holidays_decodes_sina_calendar(monkeypatch, tmp_path):
+    from mootdx.utils import holiday as module
+
+    # 合成的新浪日历包含 1990-12-19 至 21 日。只替换 HTTP 响应，实际执行 holiday.js。
+    response = module.httpx.Response(200, text='var datelist="LC/AAACAAb";')
+    monkeypatch.setattr(module.httpx.Client, 'get', lambda self, url: response)
+    monkeypatch.setattr(module, 'get_config_path', lambda path: tmp_path / path)
+
+    assert module.holidays()['date'].astype(str).tolist() == [
+        '1990-12-19', '1990-12-20', '1990-12-21', '1992-05-04',  # 最后一项由 holidays 补入
+    ]
+
+
 @pytest.mark.skipif(not_mini_racer, reason='py_mini_racer not installed')
 @pytest.mark.online
 class TestHoliday2(TestCase):

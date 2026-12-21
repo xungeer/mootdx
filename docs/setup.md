@@ -11,19 +11,19 @@
 单独安装 `tdxpy`，也不需要 GitHub SSH 权限。内置源码的归属与许可见
 [第三方声明](third-party.md)。
 
-## 安装 v0.13.0
+## 安装 v0.13.1
 
-本文档对应 `xungeer/mootdx` 的 [GitHub v0.13.0 发行版](https://github.com/xungeer/mootdx/releases/tag/v0.13.0)。
+本文档对应 `xungeer/mootdx` 的 [GitHub v0.13.1 发行版](https://github.com/xungeer/mootdx/releases/tag/v0.13.1)。
 本次通过 GitHub 提供源码、wheel 和校验文件，不发布到 PyPI。安装发行版 wheel：
 
 ```shell
-python -m pip install "https://github.com/xungeer/mootdx/releases/download/v0.13.0/mootdx-0.13.0-py3-none-any.whl"
+python -m pip install "https://github.com/xungeer/mootdx/releases/download/v0.13.1/mootdx-0.13.1-py3-none-any.whl"
 ```
 
 需要源码时，固定到同一 tag：
 
 ```shell
-git clone --branch v0.13.0 --depth 1 https://github.com/xungeer/mootdx.git
+git clone --branch v0.13.1 --depth 1 https://github.com/xungeer/mootdx.git
 cd mootdx
 python -m pip install .
 ```
@@ -33,13 +33,13 @@ python -m pip install .
 也可以从同一 Release 下载 wheel、源码包及校验文件，核对 SHA-256 后安装本地文件：
 
 ```shell
-python -m pip install ./mootdx-0.13.0-py3-none-any.whl
+python -m pip install ./mootdx-0.13.1-py3-none-any.whl
 # 或安装源码包
-python -m pip install ./mootdx-0.13.0.tar.gz
+python -m pip install ./mootdx-0.13.1.tar.gz
 ```
 
 wheel 已包含协议层，安装时只需解析公开运行依赖。项目没有 `cli` 或 `all` 安装
-附加项。安装后检查版本和命令行入口，版本应为 `0.13.0`：
+附加项。安装后检查版本和命令行入口，版本应为 `0.13.1`：
 
 ```shell
 python -c "import mootdx; print(mootdx.__version__)"
