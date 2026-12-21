@@ -97,6 +97,46 @@ def test_real_quotes_preserve_all_fields_and_legal_empty_result(fixture):
         assert result[1]['amount'] == 4983241216.0
 
 
+@pytest.mark.parametrize('stamp', ['0', '10', '100', '123456'])
+def test_short_snapshot_time_preserves_placeholder(stamp):
+    assert GetSecurityQuotesCmd._format_time(stamp) == stamp
+
+
+@pytest.mark.parametrize('stamp', ['', '-10', '１００'])
+def test_short_snapshot_time_requires_ascii_digits(stamp):
+    with pytest.raises(ValueError):
+        GetSecurityQuotesCmd._format_time(stamp)
+
+
+@pytest.mark.parametrize('stamp,expected', [
+    ('9305000', '9:30:30.000'),
+    ('9600000', '9:36:00.000'),
+    ('14591234', '14:59:07.404'),
+    ('14998872', '14:59:55.939'),
+])
+def test_snapshot_time_preserves_both_minute_encodings(stamp, expected):
+    assert GetSecurityQuotesCmd._format_time(stamp) == expected
+
+
+def test_short_snapshot_time_does_not_discard_other_quotes():
+    fixture = HEALTHY_QUOTES[0]
+    expected = expected_rows(fixture)
+    requested = [(row['market'], row['code']) for row in expected]
+    parser = GetSecurityQuotesCmd(None)
+    parser.setParams(requested)
+    # 仅把首条记录的变长整数 reversed_bytes0 从 15299281 改为占位值 100。
+    body = bytes.fromhex(fixture['response_hex']).replace(bytes.fromhex('91 cb cb 0e'), b'\xa4\x01', 1)
+    expected[0].update(reversed_bytes0=100, servertime='100')
+    assert json_normalize(parser.parseResponse(body)) == expected
+
+    with pytest.raises(TdxResponseError, match='unexpected bytes'):
+        parser.parseResponse(body + b'\x00')
+    for invalid in (requested[:-1], requested[::-1]):
+        parser.setParams(invalid)
+        with pytest.raises(TdxResponseError, match='identity mismatch'):
+            parser.parseResponse(body)
+
+
 @pytest.mark.parametrize('fixture', [row for row in BAR_FIXTURES if 'parse_error' in row])
 def test_real_two_byte_response_is_structured_truncation_not_error_code_2003(fixture):
     payload = bytes.fromhex(fixture['response_hex'])

@@ -973,6 +973,17 @@ def _retry_extended(method):
     )(method)
 
 
+def _normalize_extended_fields(data):
+    """仅在扩展行情表中将全缺失的成交额、持仓列转为可计算的浮点列。"""
+    if data.empty:
+        return data
+    for name in ('amount', 'position'):
+        column = data.get(name)
+        if column is not None and column.dtype == object and column.isna().all():
+            data[name] = math.nan
+    return data
+
+
 class ExtQuotes(BaseQuotes):
     """扩展市场实时行情"""
 
@@ -1108,7 +1119,8 @@ class ExtQuotes(BaseQuotes):
         market, symbol = self.validate(market, symbol)
         result = self.client.get_instrument_quote(market, symbol)
 
-        return to_data(result, symbol=symbol, client=self, **kwargs)
+        data = to_data(result, symbol=symbol, client=self, **kwargs)
+        return _normalize_extended_fields(data)
 
     @_retry_extended
     def minute(self, market='', symbol='', **kwargs):
@@ -1162,7 +1174,8 @@ class ExtQuotes(BaseQuotes):
                 category=frequency, market=market, code=symbol, start=position, count=count,
             )
 
-        return to_data(_bar_pages(fetch, start, offset, 700), symbol=symbol, **kwargs)
+        data = to_data(_bar_pages(fetch, start, offset, 700), symbol=symbol, **kwargs)
+        return _normalize_extended_fields(data)
 
     @_retry_extended
     def transaction(self, market=None, symbol='', start=0, offset=800, **kwargs):

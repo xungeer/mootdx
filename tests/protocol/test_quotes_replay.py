@@ -2,15 +2,17 @@
 import base64
 import json
 import math
+import struct
 import zlib
 from pathlib import Path
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 from mootdx._protocol import exhq, hq
 from mootdx.protocol import TdxResponseError
-from mootdx.quotes import StdQuotes
+from mootdx.quotes import ExtQuotes, StdQuotes
 from mootdx.utils import get_stock_markets
 
 
@@ -232,8 +234,64 @@ def test_extended_range_and_single_minute(market, code):
     rows = cmd.parseResponse(body)
     last, = replay(f'ext_last_{market}')
     assert len(rows) == 240
+    missing = 'amount' if market == 47 else 'position'
+    assert all(row[missing] is None for row in rows)
     for field in ('datetime', 'close', 'open', 'high', 'low', 'trade', 'amount', 'position'):
         assert rows[-1][field] == last[field]
+
+
+@pytest.mark.parametrize('sample,market,code,missing', [
+    ('future_three', 47, 'IC2701', 'amount'),
+    ('ext_day_62', 62, '932000', 'position'),
+])
+def test_extended_bars_missing_numeric_column(sample, market, code, missing):
+    rows = replay(sample)
+    api = ExtQuotes.__new__(ExtQuotes)
+    api.client = SimpleNamespace(get_instrument_bars=lambda **kwargs: rows)
+    data = api.bars(9, market, code, offset=len(rows))
+
+    assert all(row[missing] is None for row in rows)
+    assert data[missing].dtype == 'float64' and data[missing].isna().all()
+    assert data.groupby(data.index.date)[missing].cumsum().isna().all()
+    assert (data[missing] * 10000).isna().all()
+    expected = pd.DataFrame(rows).assign(**{missing: math.nan})
+    pd.testing.assert_frame_equal(data.reset_index(drop=True), expected)
+
+
+def test_extended_bars_preserve_partial_and_typed_missing_columns():
+    expected = pd.DataFrame({
+        'amount': pd.Series([None, 0], dtype=object),
+        'position': pd.Series([None, None], dtype='Int64'),
+        'other': [None, None],
+    })
+    api = ExtQuotes.__new__(ExtQuotes)
+    api.client = SimpleNamespace(get_instrument_bars=lambda **kwargs: expected.copy())
+    pd.testing.assert_frame_equal(api.bars(9, 62, '932000', offset=2), expected)
+
+
+def test_extended_quote_missing_amount():
+    cmd, body = packet('ext_quote_62')
+    # 用市场 27 的证券标识合成未核定成交额的快照，保留原报文的非零金额字节。
+    cmd.setParams(27, 'CES100')
+    rows = cmd.parseResponse(struct.pack('<B9s', 27, b'CES100') + body[10:])
+    api = ExtQuotes.__new__(ExtQuotes)
+    api.client = SimpleNamespace(get_instrument_quote=lambda market, code: rows)
+    data = api.quote(27, 'CES100')
+
+    assert rows[0]['amount'] is None
+    assert data['amount'].dtype == 'float64' and data['amount'].isna().all()
+    assert data.groupby('market')['amount'].cumsum().isna().all()
+    assert (data['amount'] * 10000).isna().all()
+    pd.testing.assert_frame_equal(data, pd.DataFrame(rows).assign(amount=math.nan))
+
+
+@pytest.mark.parametrize('market', [47, 62])
+def test_extended_quote_keeps_reported_amount_and_chicang(market):
+    rows = replay(f'ext_quote_{market}')
+    api = ExtQuotes.__new__(ExtQuotes)
+    api.client = SimpleNamespace(get_instrument_quote=lambda market, code: rows)
+    data = api.quote(market, rows[0]['code'])
+    pd.testing.assert_frame_equal(data, pd.DataFrame(rows))
 
 
 def test_extended_amount_units_and_day_trade_are_not_interchangeable():
